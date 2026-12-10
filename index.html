@@ -13,10 +13,11 @@
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="icon" type="image/svg+xml" href="icons/icon.svg" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="preload" href="/fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin />
   <style>
+    /* Geist and Geist Mono, SIL Open Font License (licenses/geist-OFL.txt), bundled for offline use */
+    @font-face { font-family: 'Geist'; src: url('/fonts/Geist-Variable.woff2') format('woff2'); font-weight: 100 900; font-display: swap; }
+    @font-face { font-family: 'Geist Mono'; src: url('/fonts/GeistMono-Variable.woff2') format('woff2'); font-weight: 100 900; font-display: swap; }
     :root {
       --ink: #eef1f7;
       --ink-dim: rgba(238, 241, 247, 0.62);
@@ -285,6 +286,6 @@
   </nav>
 </div>
 
-<script src="app.js"></script>
+<script type="module" src="/src/main.js"></script>
 </body>
 </html>

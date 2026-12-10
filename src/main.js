@@ -74,10 +74,22 @@ let tutorialDone = !!saved.tutorialDone;
 
 const cam = { x: 0, y: 0, zoom: 1, tilt: settings.tilt ? 1 : 0 };
 let W = 0, H = 0, DPR = 1;
+// Resolution scale: stepped down when frames run long, back up when there is headroom.
+let quality = 1, frameEMA = 16.7, perfT = 0, slowFor = 0, fastFor = 0;
+function adaptQuality(ms, now) {
+  frameEMA += (Math.min(ms, 100) - frameEMA) * 0.08;
+  if (now - perfT < 500) return;
+  perfT = now;
+  if (frameEMA > 24) { slowFor++; fastFor = 0; } else if (frameEMA < 13) { fastFor++; slowFor = 0; } else { slowFor = fastFor = 0; }
+  if (slowFor >= 2 && quality > 0.5) { quality = Math.max(0.5, quality * 0.8); slowFor = 0; resize(); }
+  else if (fastFor >= 8 && quality < 1) { quality = Math.min(1, quality * 1.15); fastFor = 0; resize(); }
+}
 
-function makeBody(x, y, vx, vy, m, color) {
-  const kind = kindOf(m);
-  return { id: nextId++, x, y, vx, vy, ax: 0, ay: 0, m, kind, r: radiusOf(m, kind),
+// `look` lets a scenario give a body a planet's appearance at a realistic (small) mass.
+// Real planets are tiny next to their star, which is what keeps solar systems stable.
+function makeBody(x, y, vx, vy, m, color, look) {
+  const kind = look?.kind || kindOf(m);
+  return { id: nextId++, x, y, vx, vy, ax: 0, ay: 0, m, kind, r: look?.r || radiusOf(m, kind),
            color: color || colorFor(kind, m), trail: [], lastTrail: -1e9, dead: false, spin: Math.random() * TAU };
 }
 function addBody(b) { if (bodies.length < MAX_BODIES) { bodies.push(b); accDirty = true; } return b; }
@@ -165,7 +177,12 @@ function merge(a, b) {
   a.x = (a.x * a.m + b.x * b.m) / m; a.y = (a.y * a.m + b.y * b.m) / m;
   a.vx = (a.vx * a.m + b.vx * b.m) / m; a.vy = (a.vy * a.m + b.vy * b.m) / m;
   const oldKind = a.kind;
-  a.m = m; a.kind = kindOf(m); a.r = radiusOf(m, a.kind);
+  const order = ['rock', 'planet', 'giant', 'star', 'hole'];
+  const massKind = kindOf(m);
+  a.m = m;
+  if (order.indexOf(massKind) > order.indexOf(a.kind)) { a.kind = massKind; a.r = radiusOf(m, massKind); }
+  else if (a.kind === massKind) a.r = Math.max(a.r, radiusOf(m, massKind));
+  else a.r = Math.cbrt(a.r ** 3 + b.r ** 3 * 0.5);
   if (a.kind !== oldKind || a.kind === 'star') a.color = colorFor(a.kind, m, a.kind === oldKind ? a.color : null);
   b.dead = true;
 
@@ -208,10 +225,10 @@ function circularVelocity(x, y, att, m, dir = 1) {
 // ═══════════════════════════════════════════════════════════════════════════
 //  Scenarios
 // ═══════════════════════════════════════════════════════════════════════════
-function orbiter(att, r, m, angle = Math.random() * TAU, dir = 1, color) {
+function orbiter(att, r, m, angle = Math.random() * TAU, dir = 1, color, look) {
   const x = att.x + Math.cos(angle) * r, y = att.y + Math.sin(angle) * r;
   const v = circularVelocity(x, y, att, m, dir);
-  return makeBody(x, y, v.vx, v.vy, m, color);
+  return makeBody(x, y, v.vx, v.vy, m, color, look);
 }
 function dustRing(att, r0, r1, count, c = 0, dir = 1, jitter = 0.02) {
   for (let i = 0; i < count; i++) {
@@ -226,29 +243,30 @@ function dustRing(att, r0, r1, count, c = 0, dir = 1, jitter = 0.02) {
 
 const SCENES = {
   solar: {
-    name: 'Solar system', desc: 'A sun, four planets, two moons and an asteroid belt', fit: 430,
+    name: 'Solar system', desc: 'A sun, four planets, two moons and an asteroid belt', fit: 480,
     build() {
-      // Spacing keeps neighbours several Hill radii apart, so the system stays stable.
-      const sun = addBody(makeBody(0, 0, 0, 0, 4000, [255,228,176]));
-      addBody(orbiter(sun, 80, 3));
-      addBody(orbiter(sun, 125, 8, undefined, 1, [214,184,134]));
-      const p3 = addBody(orbiter(sun, 195, 30, undefined, 1, [96,165,214]));
-      addBody(orbiter(p3, 12, 1, undefined, 1, [170,166,160]));
-      dustRing(sun, 252, 282, 280, 0);
-      const g = addBody(orbiter(sun, 400, 170, undefined, 1, [218,172,120]));
-      addBody(orbiter(g, 34, 2.5));
+      // Planets are light next to the sun and spaced over 4 mutual Hill radii apart,
+      // moons sit within a third of their planet's Hill sphere: a system that lasts.
+      const sun = addBody(makeBody(0, 0, 0, 0, 4500, [255,228,176]));
+      addBody(orbiter(sun, 75, 1, undefined, 1, [150,140,130], { kind: 'rock', r: 4 }));
+      addBody(orbiter(sun, 120, 3, undefined, 1, [214,184,134], { kind: 'planet', r: 6 }));
+      const p3 = addBody(orbiter(sun, 210, 30, undefined, 1, [96,165,214], { kind: 'planet', r: 7 }));
+      addBody(orbiter(p3, 9, 0.2, undefined, 1, [170,166,160], { kind: 'rock', r: 2 }));
+      dustRing(sun, 275, 312, 280, 0);
+      const g = addBody(orbiter(sun, 465, 60, undefined, 1, [218,172,120], { kind: 'giant', r: 13 }));
+      addBody(orbiter(g, 24, 0.4, undefined, 1, [180,176,170], { kind: 'rock', r: 3 }));
     },
   },
   binary: {
-    name: 'Binary stars', desc: 'Two suns dancing, with planets circling both', fit: 560,
+    name: 'Binary stars', desc: 'Two suns dancing, with planets circling both', fit: 600,
     build() {
       const m = 800, d = 160, v = Math.sqrt(G * m / (2 * d));
       const a = addBody(makeBody(-d / 2, 0, 0, -v, m));
       const b = addBody(makeBody(d / 2, 0, 0, v, m * 0.999));
       const bary = { x: 0, y: 0, vx: 0, vy: 0, m: a.m + b.m };
-      addBody(orbiter(bary, 400, 24));
-      addBody(orbiter(bary, 540, 70));
-      dustRing(bary, 440, 480, 220, 0);
+      addBody(orbiter(bary, 430, 2, undefined, 1, [96,190,160], { kind: 'planet', r: 6 }));
+      addBody(orbiter(bary, 590, 6, undefined, 1, [204,122,92], { kind: 'planet', r: 9 }));
+      dustRing(bary, 480, 530, 220, 0);
     },
   },
   figure8: {
@@ -350,7 +368,7 @@ let gfx = null;   // WebGL renderer, or null for the 2D fallback
 function resize() {
   W = window.innerWidth; H = window.innerHeight;
   const raw = Math.min(window.devicePixelRatio || 1, 2);
-  DPR = Math.max(1, Math.min(raw, Math.sqrt(4.2e6 / (W * H))));
+  DPR = Math.max(0.6, Math.min(raw, Math.sqrt(4.2e6 / (W * H))) * quality);
   const pw = Math.round(W * DPR), ph = Math.round(H * DPR);
   scene.width = pw; scene.height = ph;
   if (gfx) { glCanvas.width = pw; glCanvas.height = ph; gfx.resize(pw, ph); }
@@ -459,27 +477,97 @@ float sdBox(vec2 p, vec4 R, float r) {
   return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
 }
 
-// Geometry of a glass slab: surface normal at p and how far into the bevel we are.
-void glassGeom(vec2 p, float d, vec4 R, float rad, float lens, out vec2 n, out float edge, out vec2 base, out float k) {
+// ── Liquid glass, ported from the liquid-glass skill (effects/edge-refraction, MIT) ──
+// Rim refraction from refract.frag: near the rim, light is pulled in from just outside
+// the edge, compressed and split into RGB fringes, and the centre is slightly magnified.
+void glassGeom(vec2 p, float d, vec4 R, float rad, float lens, out vec2 n, out float bend, out vec2 at, out vec2 ca) {
   float e = uDpr;
   n = vec2(sdBox(p + vec2(e, 0.0), R, rad) - sdBox(p - vec2(e, 0.0), R, rad),
            sdBox(p + vec2(0.0, e), R, rad) - sdBox(p - vec2(0.0, e), R, rad));
-  n = n / (length(n) + 1e-5);
-  float bevel = min(min(R.z, R.w) * 0.5, (lens > 0.5 ? 18.0 : 22.0) * uDpr);
-  edge = 1.0 - clamp(-d / bevel, 0.0, 1.0);
-  k = edge * edge * (lens > 0.5 ? 20.0 : 34.0) * uDpr;
+  n = n / (length(n) + 1e-6);
+  float rim = min(min(R.z, R.w) * 0.5, (lens > 0.5 ? 20.0 : 26.0) * uDpr);
+  float t = clamp(1.0 + d / rim, 0.0, 1.0);      // 1 at the edge, 0 deeper than the rim
+  bend = t * t * t;
+  float strength = lens > 0.5 ? 1.15 : 1.0;
+  float mag = lens > 0.5 ? 0.16 : 0.05;
   vec2 c = R.xy + R.zw * 0.5;
-  base = lens > 0.5 ? c + (p - c) * 0.78 : p;
+  at = c + (p - c) * (1.0 - mag * strength) + n * bend * rim * 1.4 * strength;
+  ca = n * bend * 3.0 * strength * uDpr;
 }
 
-vec3 glassFinish(vec3 col, vec2 n, float d, float edge, vec4 P, float lens) {
-  col = lens > 0.5 ? mix(col, vec3(1.0), 0.07) * 1.06 : mix(col, vec3(0.018, 0.022, 0.035), P.w);
-  vec2 L = normalize(vec2(-0.55, -0.85));
-  float ndl = dot(n, L);
-  float rim = 1.0 - smoothstep(0.0, 2.0 * uDpr, -d);
-  col += rim * (0.14 + 0.62 * max(ndl, 0.0) + 0.28 * max(-ndl, 0.0)) * (lens > 0.5 ? 1.25 : 1.0);
-  col += pow(edge, 4.0) * 0.12 * (0.55 + 0.45 * ndl);
-  return col;
+// Chrome edge light from chromeedge.frag: a 1.5px rim lit from one direction and coloured
+// along the edge like a prism, its bloom, a faint echo on the far side, and soft spectral
+// bands in the corner the light faces so the pane reads as thick, domed glass.
+const float LIGHT = -0.68;   // light direction, radians: 0 = up, clockwise
+const float PI = 3.14159265;
+vec3 lerpStop(float t, float a, float b, vec4 ca, vec4 cb) {
+  vec4 c = mix(ca, cb, clamp((t - a) / (b - a), 0.0, 1.0));
+  return c.rgb * c.a;
+}
+vec3 streak(float t) {
+  vec4 B0 = vec4(0.27, 0.47, 1.0, 0.0), B1 = vec4(0.27, 0.47, 1.0, 0.95), B2 = vec4(0.63, 0.78, 1.0, 1.0);
+  vec4 Wh = vec4(1.0), Y = vec4(1.0, 0.93, 0.78, 1.0), O1 = vec4(1.0, 0.63, 0.31, 0.95), O0 = vec4(1.0, 0.47, 0.24, 0.0);
+  if (t < -16.0) return vec3(0.0);
+  if (t < -9.0)  return lerpStop(t, -16.0, -9.0, B0, B1);
+  if (t < -5.0)  return lerpStop(t, -9.0, -5.0, B1, B2);
+  if (t < -2.0)  return lerpStop(t, -5.0, -2.0, B2, Wh);
+  if (t <  1.0)  return Wh.rgb;
+  if (t <  4.0)  return lerpStop(t, 1.0, 4.0, Wh, Y);
+  if (t <  8.0)  return lerpStop(t, 4.0, 8.0, Y, O1);
+  if (t < 16.0)  return lerpStop(t, 8.0, 16.0, O1, O0);
+  return vec3(0.0);
+}
+vec3 echoStreak(float t) {
+  vec4 Z = vec4(0.43, 0.59, 1.0, 0.0), B = vec4(0.43, 0.59, 1.0, 0.55), Wh = vec4(1.0, 1.0, 1.0, 0.8);
+  vec4 O = vec4(1.0, 0.71, 0.43, 0.55), OZ = vec4(1.0, 0.71, 0.43, 0.0);
+  if (t < 152.0 || t > 198.0) return vec3(0.0);
+  if (t < 170.0) return lerpStop(t, 152.0, 170.0, Z, B);
+  if (t < 175.0) return lerpStop(t, 170.0, 175.0, B, Wh);
+  if (t < 180.0) return lerpStop(t, 175.0, 180.0, Wh, O);
+  return lerpStop(t, 180.0, 198.0, O, OZ);
+}
+vec3 spectrum(float u) {
+  vec3 c = mix(vec3(1.0), vec3(0.49, 0.65, 1.0), smoothstep(0.0, 0.35, u));
+  c = mix(c, vec3(0.62, 0.5, 1.0), smoothstep(0.3, 0.65, u));
+  return mix(c, vec3(1.0, 0.68, 0.42), smoothstep(0.6, 1.0, u));
+}
+vec3 chromeEdge(vec2 p, float d, vec4 R, float k, float echo) {
+  vec2 h = R.zw * 0.5 / uDpr;
+  vec2 v = (p - (R.xy + R.zw * 0.5)) / uDpr;
+  float dd = d / uDpr;
+  float angDeg = degrees(atan(v.x / h.x, -v.y / h.y));
+  float t = mod(angDeg - degrees(LIGHT) + 180.0, 360.0) - 180.0;
+  vec3 rim = streak(t) + echo * echoStreak(mod(t, 360.0));
+  float dr = dd + 0.75;
+  float ring = 1.0 - smoothstep(0.75, 1.35, abs(dr));
+  float bloom = exp(-pow((dr + 0.75) / 3.2, 2.0)) * 0.32;
+  vec3 col = rim * (ring + bloom);
+  float s = -dd, depth = 5.0 * k + 1.0;
+  if (s > 0.0 && s < depth + 1.0) {
+    float w = 0.0;
+    for (int i = 0; i < 4; i++) {
+      vec2 sgn = vec2((i == 1 || i == 2) ? 1.0 : -1.0, i < 2 ? -1.0 : 1.0);
+      float a = atan(sgn.x, -sgn.y) - LIGHT;
+      float facing = pow(max(0.0, cos(a)), 8.0) + 0.3 * echo * pow(max(0.0, cos(a - PI)), 12.0);
+      float dist = length(v - sgn * h);
+      float mask = dist < 26.0 * k ? mix(1.0, 0.75, dist / (26.0 * k))
+                                   : mix(0.75, 0.0, clamp((dist - 26.0 * k) / (64.0 * k), 0.0, 1.0));
+      w += facing * mask;
+    }
+    w = min(w, 1.0);
+    float u = clamp(s / depth, 0.0, 1.0);
+    vec3 b = spectrum(u) * exp(-3.0 * u) * (1.0 - smoothstep(0.75, 1.0, u)) * 0.8;
+    col = 1.0 - (1.0 - col) * (1.0 - b * w);
+  }
+  return clamp(col, 0.0, 1.0);
+}
+
+vec3 glassFinish(vec3 col, vec2 p, float d, vec4 R, vec4 P, float lens, float bend) {
+  col = lens > 0.5 ? mix(col, vec3(1.0), 0.06) * 1.05 : mix(col, vec3(0.018, 0.022, 0.035), P.w);
+  col += bend * 0.05;
+  float k = lens > 0.5 ? 0.45 : clamp(min(R.z, R.w) / uDpr / 110.0, 0.45, 1.0);
+  vec3 edge = chromeEdge(p, d, R, k, 0.85) * (lens > 0.5 ? 1.0 : 0.85);
+  return 1.0 - (1.0 - col) * (1.0 - edge);      // screen blend
 }
 
 vec3 blur3(vec2 q, vec3 lz) {
@@ -497,13 +585,10 @@ vec3 layer0(vec2 p, vec3 lz) {
     float sd = sdBox(p - vec2(0.0, 6.0 * uDpr), R, P.x);
     if (sd > 0.0) col *= 1.0 - 0.3 * P.y * exp(-sd / (16.0 * uDpr));
     if (d < 1.0 * uDpr) {
-      vec2 n; float edge; vec2 base; float k;
-      glassGeom(p, d, R, P.x, 0.0, n, edge, base, k);
-      vec3 g;
-      g.r = blur3(base - n * k * 0.86, lz).r;
-      g.g = blur3(base - n * k, lz).g;
-      g.b = blur3(base - n * k * 1.16, lz).b;
-      g = glassFinish(g, n, d, edge, P, 0.0);
+      vec2 n, at, ca; float bend;
+      glassGeom(p, d, R, P.x, 0.0, n, bend, at, ca);
+      vec3 g = vec3(blur3(at + ca, lz).r, blur3(at, lz).g, blur3(at - ca, lz).b);
+      g = glassFinish(g, p, d, R, P, 0.0, bend);
       col = mix(col, g, clamp(0.5 - d / uDpr, 0.0, 1.0) * P.y);
     }
   }
@@ -521,18 +606,18 @@ void main() {
     if (P.z < 0.5 || P.y < 0.01) continue;
     float d = sdBox(p, R, P.x);
     if (d < 1.0 * uDpr) {
-      vec2 n; float edge; vec2 base; float k;
-      glassGeom(p, d, R, P.x, 1.0, n, edge, base, k);
-      vec3 g;
-      g.r = layer0(base - n * k * 0.8, lz).r;
-      g.g = layer0(base - n * k, lz).g;
-      g.b = layer0(base - n * k * 1.25, lz).b;
-      g = glassFinish(g, n, d, edge, P, 1.0);
+      vec2 n, at, ca; float bend;
+      glassGeom(p, d, R, P.x, 1.0, n, bend, at, ca);
+      vec3 g = vec3(layer0(at + ca, lz).r, layer0(at, lz).g, layer0(at - ca, lz).b);
+      g = glassFinish(g, p, d, R, P, 1.0, bend);
       col = mix(col, g, clamp(0.5 - d / uDpr, 0.0, 1.0) * P.y);
     }
   }
   vec2 uv = p / uRes - 0.5;
   col *= 1.0 - 0.35 * smoothstep(0.35, 0.95, length(uv * vec2(uRes.x / uRes.y, 1.0)) * 0.9);
+  // Soft-knee tone map so stacked additive glows (stars, flashes, disks) roll off instead of clipping.
+  vec3 over = max(col - 0.8, 0.0);
+  col = min(col, 0.8) + 0.2 * (1.0 - exp(-over / 0.2));
   gl_FragColor = vec4(col, 1.0);
 }`;
 
@@ -939,7 +1024,9 @@ function drawAim(now, time) {
 let lastT = performance.now(), statsT = 0;
 function frame(now) {
   requestAnimationFrame(frame);
-  const dtReal = Math.min(0.05, (now - lastT) / 1000); lastT = now;
+  const frameMs = now - lastT;
+  const dtReal = Math.min(0.05, frameMs / 1000); lastT = now;
+  if (gfx && !document.hidden) adaptQuality(frameMs, now);
   const time = now / 1000;
 
   cam.tilt += ((settings.tilt ? 1 : 0) - cam.tilt) * Math.min(1, dtReal * 6);
@@ -1243,7 +1330,14 @@ if (!gfx) {
   // 2D fallback: show the scene canvas directly; the empty #gl canvas stays on top for input.
   document.documentElement.classList.add('no-gl');
   glCanvas.parentNode.insertBefore(scene, glCanvas);
-  scene.style.background = 'radial-gradient(ellipse at 30% 20%, #0c1420, #04050a 70%)';
+  const stars = makeStarTexture(1024).toDataURL('image/png');
+  const neb = makeNebulaTexture(512).toDataURL('image/png');
+  Object.assign(scene.style, {
+    backgroundColor: '#04050a',
+    backgroundImage: `url(${stars}), url(${neb})`,
+    backgroundSize: '1024px 1024px, 1500px 1500px',
+    backgroundBlendMode: 'screen',
+  });
 }
 window.addEventListener('resize', () => { resize(); placeLens(false); });
 resize();
@@ -1252,9 +1346,10 @@ setSpeed(speedIdx);
 loadScene(scenario);
 showTutorial();
 if (document.fonts) document.fonts.ready.then(() => placeLens(false));
+if (new URLSearchParams(location.search).has('debug')) window.__g = { get bodies() { return bodies; }, get simTime() { return simTime; }, get quality() { return quality; } };
 requestAnimationFrame(t => { lastT = t; frame(t); });
 
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
-  window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+  window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
 }
 })();
