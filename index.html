@@ -2,374 +2,290 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, user-scalable=no" />
   <title>Gravity</title>
-  <link href="https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
+  <meta name="description" content="Build solar systems, sling planets into orbit and watch black holes bend starlight." />
+  <meta name="theme-color" content="#04050a" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Gravity" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="icons/icon.svg" />
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
+  <link rel="preload" href="/fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin />
   <style>
+    /* Geist and Geist Mono, SIL Open Font License (licenses/geist-OFL.txt), bundled for offline use */
+    @font-face { font-family: 'Geist'; src: url('/fonts/Geist-Variable.woff2') format('woff2'); font-weight: 100 900; font-display: swap; }
+    @font-face { font-family: 'Geist Mono'; src: url('/fonts/GeistMono-Variable.woff2') format('woff2'); font-weight: 100 900; font-display: swap; }
+    :root {
+      --ink: #eef1f7;
+      --ink-dim: rgba(238, 241, 247, 0.62);
+      --ink-faint: rgba(238, 241, 247, 0.4);
+      --accent: #ffb547;
+      --space: #04050a;
+      --sans: 'Geist', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+      --mono: 'Geist Mono', ui-monospace, 'SF Mono', Menlo, monospace;
+      --safe-t: env(safe-area-inset-top, 0px);
+      --safe-r: env(safe-area-inset-right, 0px);
+      --safe-b: env(safe-area-inset-bottom, 0px);
+      --safe-l: env(safe-area-inset-left, 0px);
+      --spring: cubic-bezier(0.34, 1.4, 0.5, 1);
+      --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+    }
     * { margin: 0; padding: 0; box-sizing: border-box; }
-    body { 
-      background: #03000a;
-      background-image: radial-gradient(white, rgba(255,255,255,.2) 1px, transparent 40px),
-                        radial-gradient(white, rgba(255,255,255,.15) 0.5px, transparent 30px),
-                        radial-gradient(white, rgba(255,255,255,.1) 1px, transparent 40px),
-                        radial-gradient(rgba(255,255,255,.4), rgba(255,255,255,.1) 1px, transparent 30px);
-      background-size: 550px 550px, 350px 350px, 250px 250px, 150px 150px;
-      background-position: 0 0, 40px 60px, 130px 270px, 70px 100px;
-      background-attachment: fixed; 
-      width: 100vw; 
-      height: 100vh;
-      user-select: none;
-      -webkit-user-select: none;
+    html, body {
+      width: 100%; height: 100%; overflow: hidden;
+      background: var(--space);
+      color: var(--ink);
+      font-family: var(--sans);
+      -webkit-font-smoothing: antialiased;
+      user-select: none; -webkit-user-select: none;
       -webkit-touch-callout: none;
       touch-action: none;
+      overscroll-behavior: none;
     }
-    canvas { position: fixed; inset: 0; touch-action: none; }
+    canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+    button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+    button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    svg { display: block; }
 
-    #ui {
-      position: fixed; inset: 0; pointer-events: none; z-index: 10;
-      font-family: 'Space Mono', monospace;
+    #ui { position: fixed; inset: 0; pointer-events: none; z-index: 10; }
+    #ui > * { pointer-events: auto; }
+    #ui > .passive { pointer-events: none; }
+
+    /* Glass surfaces are painted by the WebGL shader underneath; the DOM only holds content. */
+    [data-glass] { background: transparent; }
+    .no-gl [data-glass] {
+      background: rgba(18, 20, 30, 0.55);
+      -webkit-backdrop-filter: blur(18px) saturate(1.6);
+      backdrop-filter: blur(18px) saturate(1.6);
+      box-shadow: inset 0 1px 0 rgba(255,255,255,0.18), 0 8px 24px rgba(0,0,0,0.35);
     }
+    .no-gl [data-glass="lens"] { background: rgba(255,255,255,0.12); }
 
+    /* ── Top-left wordmark ─────────────────────────── */
+    #brand {
+      position: absolute;
+      top: calc(18px + var(--safe-t)); left: calc(22px + var(--safe-l));
+      text-shadow: 0 1px 12px rgba(0,0,0,0.8);
+    }
+    #brand h1 { font-size: 22px; font-weight: 600; letter-spacing: -0.02em; line-height: 1.1; }
+    #stats { margin-top: 4px; font-family: var(--mono); font-size: 12px; color: var(--ink-dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
+    #stats .paused { color: var(--accent); }
+
+    /* ── Top-right controls ────────────────────────── */
+    #controls {
+      position: absolute;
+      top: calc(14px + var(--safe-t)); right: calc(14px + var(--safe-r));
+      display: flex; align-items: center; gap: 2px;
+      height: 52px; padding: 6px; border-radius: 26px;
+    }
+    #controls button {
+      width: 40px; height: 40px; border-radius: 20px;
+      display: grid; place-items: center;
+      transition: background-color .15s, transform .25s var(--spring);
+    }
+    #controls button:hover { background: rgba(255,255,255,0.08); }
+    #controls button:active { transform: scale(0.9); }
+    #controls button[aria-expanded="true"] { background: rgba(255,255,255,0.12); }
+    #btn-speed { font-family: var(--mono); font-size: 13px; font-weight: 500; width: 48px !important; }
+    #controls .sep { width: 1px; height: 22px; background: rgba(255,255,255,0.14); margin: 0 4px; }
+    .icon-swap { position: relative; width: 20px; height: 20px; }
+    .icon-swap svg { position: absolute; inset: 0; transition: opacity .22s var(--ease), transform .22s var(--ease), filter .22s; }
+    .icon-swap .off { opacity: 0; transform: scale(.6); filter: blur(3px); }
+
+    /* ── Sheets ────────────────────────────────────── */
+    .sheet {
+      position: absolute;
+      top: calc(76px + var(--safe-t)); right: calc(14px + var(--safe-r));
+      width: min(320px, calc(100vw - 28px));
+      max-height: calc(100vh - 200px - var(--safe-t) - var(--safe-b));
+      overflow-y: auto;
+      padding: 10px; border-radius: 26px;
+      transform-origin: calc(100% - 60px) -10px;
+      transform: scale(0.92) translateY(-6px);
+      opacity: 0; visibility: hidden;
+      transition: opacity .2s var(--ease), transform .3s var(--spring), visibility 0s .3s;
+      scrollbar-width: none;
+    }
+    .sheet.open { opacity: 1; visibility: visible; transform: none; transition: opacity .2s var(--ease), transform .3s var(--spring), visibility 0s; }
+    .sheet h2 { font-size: 13px; font-weight: 500; color: var(--ink-dim); padding: 8px 12px 6px; }
+    .scene {
+      display: grid; grid-template-columns: 34px 1fr; gap: 12px; align-items: center;
+      width: 100%; text-align: left; padding: 10px 12px; border-radius: 16px;
+      transition: background-color .15s;
+    }
+    .scene:hover, .scene:focus-visible { background: rgba(255,255,255,0.08); }
+    .scene.current .scene-name::after { content: ''; display: inline-block; width: 6px; height: 6px; border-radius: 3px; background: var(--accent); margin-left: 8px; vertical-align: middle; }
+    .scene-art { width: 34px; height: 34px; }
+    .scene-name { font-size: 15px; font-weight: 500; }
+    .scene-desc { font-size: 12.5px; color: var(--ink-dim); margin-top: 1px; line-height: 1.35; }
+
+    .toggle {
+      display: flex; align-items: center; justify-content: space-between; gap: 16px;
+      width: 100%; padding: 11px 12px; border-radius: 16px; text-align: left;
+      transition: background-color .15s;
+    }
+    .toggle:hover { background: rgba(255,255,255,0.06); }
+    .toggle-label { font-size: 15px; font-weight: 500; }
+    .toggle-sub { font-size: 12.5px; color: var(--ink-dim); margin-top: 1px; }
+    .switch {
+      flex: none; width: 42px; height: 26px; border-radius: 13px;
+      background: rgba(255,255,255,0.16); position: relative;
+      transition: background-color .2s var(--ease);
+    }
+    .switch::after {
+      content: ''; position: absolute; top: 3px; left: 3px;
+      width: 20px; height: 20px; border-radius: 10px; background: #fff;
+      box-shadow: 0 2px 6px rgba(0,0,0,0.35);
+      transition: transform .3s var(--spring);
+    }
+    .toggle[aria-checked="true"] .switch { background: var(--accent); }
+    .toggle[aria-checked="true"] .switch::after { transform: translateX(16px); }
+    .sheet-foot { font-size: 12px; color: var(--ink-faint); padding: 10px 12px 6px; line-height: 1.5; }
+    .sheet-foot kbd { font-family: var(--mono); font-size: 11px; color: var(--ink-dim); }
+
+    /* ── Tool dock ─────────────────────────────────── */
+    #dock {
+      position: absolute;
+      left: 50%; bottom: calc(18px + var(--safe-b));
+      transform: translateX(-50%);
+      display: flex; gap: 0;
+      height: 62px; padding: 6px; border-radius: 31px;
+    }
+    #dock-lens {
+      position: absolute; top: 6px; left: 6px;
+      width: 100px; height: 50px; border-radius: 25px;
+      transition: transform .45s var(--spring), width .45s var(--spring);
+      pointer-events: none;
+    }
+    #dock-lens.pulse { animation: lens-pulse .32s var(--ease); }
+    @keyframes lens-pulse { 50% { height: 54px; top: 4px; } }
+    .tool {
+      position: relative; z-index: 1;
+      display: flex; align-items: center; justify-content: center; gap: 8px;
+      width: 100px; height: 50px; border-radius: 25px;
+      font-size: 15px; font-weight: 500; color: var(--ink-dim);
+      transition: color .2s;
+    }
+    .tool svg { transition: transform .3s var(--spring); }
+    .tool:active svg { transform: scale(.85); }
+    .tool[aria-pressed="true"] { color: var(--ink); }
+    .tool[aria-pressed="true"] svg { color: var(--accent); }
+
+    /* ── Hint / live readout ───────────────────────── */
     #hint {
       position: absolute;
-      bottom: calc(48px + env(safe-area-inset-bottom, 0px));
-      left: 50%; transform: translateX(-50%);
-      font-size: 11px; font-weight: 700; letter-spacing: 2px; text-transform: uppercase;
-      color: #fff;
-      background: rgba(124, 58, 237, 0.8);
-      padding: 12px 24px;
-      border-radius: 100px;
-      white-space: nowrap;
-      transition: all 0.5s cubic-bezier(0.4, 0, 0.2, 1);
-      box-shadow: 0 4px 12px rgba(0,0,0,0.5);
-      backdrop-filter: blur(4px);
+      left: 50%; bottom: calc(96px + var(--safe-b));
+      transform: translateX(-50%) translateY(8px) scale(.96);
+      padding: 10px 20px; border-radius: 24px;
+      text-align: center; width: max-content; max-width: calc(100vw - 32px);
+      opacity: 0;
+      transition: opacity .25s var(--ease), transform .35s var(--spring);
+      pointer-events: none;
     }
-    .pulse {
-      animation: pulse-ring 2s infinite;
-    }
-    @keyframes pulse-ring {
-      0% { box-shadow: 0 0 0 0 rgba(124, 58, 237, 0.7); }
-      70% { box-shadow: 0 0 0 15px rgba(124, 58, 237, 0); }
-      100% { box-shadow: 0 0 0 0 rgba(124, 58, 237, 0); }
-    }
+    #hint.show { opacity: 1; transform: translateX(-50%); }
+    #hint-main { font-size: 15px; font-weight: 500; }
+    #hint-sub { font-family: var(--mono); font-size: 12px; color: var(--ink-dim); margin-top: 2px; font-variant-numeric: tabular-nums; }
+    #hint-sub:empty { display: none; }
+    #hint-sub .good { color: #8be0a4; }
+    #hint-sub .warn { color: var(--accent); }
+    #hint-sub .bad { color: #ff7a6b; }
 
-    #clear-btn {
-      position: absolute;
-      top: calc(24px + env(safe-area-inset-top, 0px));
-      right: calc(24px + env(safe-area-inset-right, 0px));
-      pointer-events: all;
-      font-family: 'Space Mono', monospace;
-      font-size: 12px; font-weight: 700; letter-spacing: 2px; text-transform: uppercase;
-      color: #fff;
-      background: #7c3aed;
-      border: none;
-      border-radius: 8px; padding: 12px 24px;
-      cursor: pointer;
-      box-shadow: 0 4px 14px 0 rgba(124, 58, 237, 0.5);
-      transition: all 0.2s;
-      -webkit-tap-highlight-color: transparent;
+    #toast {
+      position: absolute; left: 50%; top: calc(84px + var(--safe-t));
+      transform: translateX(-50%) translateY(-6px); opacity: 0;
+      padding: 9px 18px; border-radius: 20px; font-size: 14px; font-weight: 500; white-space: nowrap;
+      transition: opacity .25s var(--ease), transform .35s var(--spring);
+      pointer-events: none;
     }
-    #clear-btn:hover {
-      background: #8b5cf6;
-      transform: translateY(-1px);
-      box-shadow: 0 6px 20px rgba(124, 58, 237, 0.4);
-    }
-    #clear-btn:active {
-      transform: translateY(1px);
-    }
+    #toast.show { opacity: 1; transform: translateX(-50%); }
 
-    #charge-ring {
-      position: absolute; pointer-events: none;
-      border-radius: 50%;
-      border: 2px solid rgba(255,255,255,0.5);
-      transform: translate(-50%, -50%);
-      display: none;
-      box-shadow: 0 0 12px rgba(168,85,247,0.4);
+    @media (max-width: 520px) {
+      #brand h1 { font-size: 19px; }
+      .tool { width: 88px; font-size: 14px; gap: 6px; }
+      #dock-lens { width: 88px; }
+      #controls button { width: 38px; height: 38px; }
+      #btn-speed { width: 44px !important; }
+      #toast { top: calc(130px + var(--safe-t)); }
+      #stats { white-space: normal; max-width: calc(100vw - 290px); line-height: 1.45; }
+      #hint { padding: 10px 16px; }
     }
-    #velocity-line {
-      position: absolute; pointer-events: none;
-      height: 2px;
-      background: rgba(168, 85, 247, 0.6);
-      transform-origin: left center;
-      display: none;
+    @media (max-width: 380px) {
+      #controls .sep { display: none; }
+      #controls button { width: 34px; }
+      #btn-speed { width: 40px !important; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      * { transition-duration: 0s !important; animation: none !important; }
     }
   </style>
 </head>
 <body>
-<canvas id="c"></canvas>
+<canvas id="gl" aria-label="Gravity simulation. Press and hold to create a body, drag to aim, release to launch."></canvas>
+
 <div id="ui">
-  <button id="clear-btn" onclick="resetSim()">reset</button>
-  <div id="hint">hold and drag to launch mass</div>
-  <div id="charge-ring"></div>
-  <div id="velocity-line"></div>
+  <header id="brand" class="passive">
+    <h1>Gravity</h1>
+    <p id="stats">&nbsp;</p>
+  </header>
+
+  <div id="controls" data-glass data-tint="0.34">
+    <button id="btn-play" aria-label="Pause" title="Pause (Space)">
+      <span class="icon-swap">
+        <svg class="i-pause" width="20" height="20" viewBox="0 0 20 20" fill="currentColor"><rect x="5" y="4" width="3.4" height="12" rx="1.2"/><rect x="11.6" y="4" width="3.4" height="12" rx="1.2"/></svg>
+        <svg class="i-play off" width="20" height="20" viewBox="0 0 20 20" fill="currentColor"><path d="M6.5 4.2v11.6c0 .8.9 1.3 1.6.8l8.6-5.8c.6-.4.6-1.2 0-1.6L8.1 3.4c-.7-.5-1.6 0-1.6.8z"/></svg>
+      </span>
+    </button>
+    <button id="btn-speed" aria-label="Simulation speed" title="Speed ( [ and ] )">1×</button>
+    <button id="btn-reset" aria-label="Restart scenario" title="Restart (R)">
+      <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 10a6.5 6.5 0 1 0 2-4.7"/><path d="M3.2 3.6v3.6h3.6"/></svg>
+    </button>
+    <span class="sep"></span>
+    <button id="btn-scenes" aria-label="Scenarios" aria-expanded="false" aria-controls="sheet-scenes" title="Scenarios">
+      <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="10" cy="10" r="4"/><ellipse cx="10" cy="10" rx="8.6" ry="3.2" transform="rotate(-24 10 10)"/></svg>
+    </button>
+    <button id="btn-settings" aria-label="View settings" aria-expanded="false" aria-controls="sheet-settings" title="View">
+      <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M3 6h8M15 6h2M3 14h2M9 14h8"/><circle cx="13" cy="6" r="2"/><circle cx="7" cy="14" r="2"/></svg>
+    </button>
+  </div>
+
+  <section id="sheet-scenes" class="sheet" data-glass data-tint="0.5" aria-label="Scenarios">
+    <h2>Scenarios</h2>
+    <div id="scene-list"></div>
+  </section>
+
+  <section id="sheet-settings" class="sheet" data-glass data-tint="0.5" aria-label="View settings">
+    <h2>View</h2>
+    <div id="toggle-list"></div>
+    <p class="sheet-foot">Pinch or scroll to zoom. Two fingers or right-drag to pan.<br><kbd>Space</kbd> pause · <kbd>1 2 3</kbd> tools · <kbd>R</kbd> restart</p>
+  </section>
+
+  <div id="toast" data-glass data-tint="0.45" role="status"></div>
+
+  <div id="hint" data-glass data-tint="0.45" aria-live="polite">
+    <div id="hint-main"></div>
+    <div id="hint-sub"></div>
+  </div>
+
+  <nav id="dock" data-glass data-tint="0.3" aria-label="Tools">
+    <div id="dock-lens" data-glass="lens"></div>
+    <button class="tool" data-tool="fling" aria-pressed="true" title="Fling (1): hold to grow, drag to aim">
+      <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="15" r="2.6" fill="currentColor" stroke="none"/><path d="M8 12l8-8M10 4h6v6"/></svg>
+      Fling
+    </button>
+    <button class="tool" data-tool="orbit" aria-pressed="false" title="Orbit (2): drops a body into a circular orbit">
+      <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="10" cy="10" r="2.4" fill="currentColor" stroke="none"/><circle cx="10" cy="10" r="7" stroke-dasharray="2.6 2.4"/><circle cx="16.1" cy="6.5" r="1.9" fill="currentColor" stroke="none"/></svg>
+      Orbit
+    </button>
+    <button class="tool" data-tool="dust" aria-pressed="false" title="Dust (3): paint orbiting dust with your finger">
+      <svg width="18" height="18" viewBox="0 0 20 20" fill="currentColor"><circle cx="5" cy="6" r="1.5"/><circle cx="11" cy="4.5" r="1.1"/><circle cx="15" cy="8" r="1.6"/><circle cx="8.5" cy="10" r="1.2"/><circle cx="4.5" cy="14" r="1.1"/><circle cx="12" cy="13.5" r="1.5"/><circle cx="16" cy="15.5" r="1"/></svg>
+      Dust
+    </button>
+  </nav>
 </div>
 
-<script>
-// ─── Constants ────────────────────────────────────────────────────────────────
-const G          = 1;
-const DT         = 1;
-const MAX_BODIES = 40;
-const GRID_STEP  = 25; 
-const MAX_WARP   = 60;
-const WARP_STR   = 25000;
-const SOFTENING  = 1000;
-const TRAIL      = 0.15;
-const MAX_CHARGE = 2800;
-const MASS_MIN   = 15;
-const MASS_MAX   = 1200;
-
-const Y_SQUISH = 0.44;
-const X_PERSP  = 0.22;
-
-function toScreen(wx, wy) {
-  const yFrac  = wy / Math.max(H * 0.5, 1);
-  const xScale = 1 + yFrac * X_PERSP;
-  return {
-    x: W * 0.5 + wx * xScale,
-    y: H * 0.52 + wy * Y_SQUISH,
-    s: Math.max(0.55, xScale),
-  };
-}
-
-function fromScreen(sx, sy) {
-  const wy     = (sy - H * 0.52) / Y_SQUISH;
-  const yFrac  = wy / Math.max(H * 0.5, 1);
-  const xScale = Math.max(0.1, 1 + yFrac * X_PERSP);
-  return { x: (sx - W * 0.5) / xScale, y: wy };
-}
-
-const canvas = document.getElementById('c');
-const ctx    = canvas.getContext('2d');
-let W, H;
-
-function resize() {
-  W = canvas.width  = window.innerWidth;
-  H = canvas.height = window.innerHeight;
-}
-window.addEventListener('resize', resize);
-resize();
-
-class Body {
-  constructor(x, y, mass, vx = 0, vy = 0) {
-    this.x = x; this.y = y;
-    this.mass = mass;
-    this.vx = vx; this.vy = vy;
-    this.radius = massToRadius(mass);
-    this.dead = false;
-  }
-}
-
-function massToRadius(m) { return Math.cbrt(m) * 2.6; }
-
-function massToColor(m) {
-  if (m < 40)  return [160, 200, 255];
-  if (m < 120) return [230, 240, 255];
-  if (m < 300) return [255, 210, 80];
-  if (m < 600) return [255, 140, 40];
-  if (m < 900) return [220, 60,  40];
-  return              [180, 80,  255];
-}
-
-let bodies = [];
-
-function spawnOrbiter(cx, cy, centralMass, orbitR, bodyMass, direction = 1) {
-  const vOrbit = Math.sqrt(G * centralMass / orbitR) * direction;
-  const angle  = Math.random() * Math.PI * 2;
-  return new Body(
-    cx + Math.cos(angle) * orbitR,
-    cy + Math.sin(angle) * orbitR,
-    bodyMass,
-    -Math.sin(angle) * vOrbit,
-     Math.cos(angle) * vOrbit
-  );
-}
-
-function resetSim() {
-  bodies = [];
-  const R = Math.min(W, H) * 0.36;
-  bodies.push(new Body(0, 0, 700, 0, 0));
-  bodies.push(spawnOrbiter(0, 0, 700, R * 0.44, 25,  1));
-  bodies.push(spawnOrbiter(0, 0, 700, R * 0.66, 50, -1));
-  bodies.push(spawnOrbiter(0, 0, 700, R * 0.90, 18,  1));
-}
-resetSim();
-
-function stepPhysics() {
-  const n = bodies.length;
-  const ax = new Float64Array(n);
-  const ay = new Float64Array(n);
-
-  for (let i = 0; i < n; i++) {
-    if (bodies[i].dead) continue;
-    for (let j = i + 1; j < n; j++) {
-      if (bodies[j].dead) continue;
-      const dx   = bodies[j].x - bodies[i].x;
-      const dy   = bodies[j].y - bodies[i].y;
-      const dist = Math.sqrt(dx * dx + dy * dy);
-      const rSum = bodies[i].radius + bodies[j].radius;
-
-      if (dist < rSum * 0.85) {
-        const tm = bodies[i].mass + bodies[j].mass;
-        bodies[i].x  = (bodies[i].x  * bodies[i].mass + bodies[j].x  * bodies[j].mass) / tm;
-        bodies[i].y  = (bodies[i].y  * bodies[i].mass + bodies[j].y  * bodies[j].mass) / tm;
-        bodies[i].vx = (bodies[i].vx * bodies[i].mass + bodies[j].vx * bodies[j].mass) / tm;
-        bodies[i].vy = (bodies[i].vy * bodies[i].mass + bodies[j].vy * bodies[j].mass) / tm;
-        bodies[i].mass   = tm;
-        bodies[i].radius = massToRadius(tm);
-        bodies[j].dead   = true;
-        continue;
-      }
-
-      const f  = G * bodies[i].mass * bodies[j].mass / (dist * dist + SOFTENING);
-      const fx = f * dx / dist;
-      const fy = f * dy / dist;
-      ax[i] += fx / bodies[i].mass;
-      ay[i] += fy / bodies[i].mass;
-      ax[j] -= fx / bodies[j].mass;
-      ay[j] -= fy / bodies[j].mass;
-    }
-  }
-
-  for (let i = 0; i < n; i++) {
-    if (bodies[i].dead) continue;
-    bodies[i].vx += ax[i] * DT;
-    bodies[i].vy += ay[i] * DT;
-    bodies[i].x  += bodies[i].vx * DT;
-    bodies[i].y  += bodies[i].vy * DT;
-  }
-  bodies = bodies.filter(b => !b.dead);
-}
-
-function drawGrid() {
-  const gW   = W  * 1.2;
-  const gH   = H  * 1.2;
-  const cols = Math.ceil(gW * 2 / GRID_STEP) + 2;
-  const rows = Math.ceil(gH * 2 / GRID_STEP) + 2;
-
-  const pts = [];
-  for (let r = 0; r <= rows; r++) {
-    pts[r] = [];
-    for (let co = 0; co <= cols; co++) {
-      const gwx = -gW - GRID_STEP + co * GRID_STEP;
-      const gwy = -gH - GRID_STEP + r  * GRID_STEP;
-      let dx = 0, dy = 0;
-
-      for (const b of bodies) {
-        const ex  = b.x - gwx, ey  = b.y - gwy;
-        const d2  = ex * ex + ey * ey + 5000;
-        const str = Math.min(MAX_WARP, b.mass * WARP_STR / (d2 * Math.sqrt(d2)));
-        dx += ex * str;
-        dy += ey * str;
-      }
-
-      pts[r][co] = toScreen(gwx + dx, gwy + dy);
-    }
-  }
-
-  ctx.strokeStyle = 'rgba(168, 85, 247, 0.02)';
-  ctx.lineWidth = 1.0;
-  ctx.beginPath();
-  for (let r = 0; r < rows; r++) {
-    for (let co = 0; co < cols; co++) {
-      const p = pts[r][co];
-      if (co === 0) ctx.moveTo(p.x, p.y);
-      else {
-        const pPrev = pts[r][co-1];
-        const cpX = (pPrev.x + p.x) / 2;
-        const cpY = (pPrev.y + p.y) / 2;
-        ctx.quadraticCurveTo(cpX, cpY, p.x, p.y);
-      }
-    }
-  }
-  for (let co = 0; co < cols; co++) {
-    for (let r = 0; r < rows; r++) {
-      const p = pts[r][co];
-      if (r === 0) ctx.moveTo(p.x, p.y);
-      else {
-        const pPrev = pts[r-1][co];
-        const cpX = (pPrev.x + p.x) / 2;
-        const cpY = (pPrev.y + p.y) / 2;
-        ctx.quadraticCurveTo(cpX, cpY, p.x, p.y);
-      }
-    }
-  }
-  ctx.stroke();
-}
-
-function drawBodies() {
-  for (const b of bodies) {
-    const [r, g, bl] = massToColor(b.mass);
-    const { x: sx, y: sy, s: ds } = toScreen(b.x, b.y);
-    const radius = b.radius * ds;
-
-    const grad = ctx.createRadialGradient(sx, sy, radius*0.1, sx, sy, radius*1.5);
-    grad.addColorStop(0, `rgba(${r},${g},${bl},0.15)`);
-    grad.addColorStop(1, `rgba(${r},${g},${bl},0)`);
-    ctx.fillStyle = grad;
-    ctx.beginPath();
-    ctx.arc(sx, sy, radius * 3, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.beginPath();
-    ctx.arc(sx, sy, radius, 0, Math.PI * 2);
-    ctx.fillStyle = `rgb(${r},${g},${bl})`;
-    ctx.fill();
-    
-    ctx.beginPath();
-    ctx.arc(sx - radius*0.3, sy - radius*0.3, radius * 0.8, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(255,255,255,0.15)';
-    ctx.fill();
-  }
-}
-
-function frame() {
-  requestAnimationFrame(frame);
-  ctx.fillStyle = `rgba(3, 0, 10, ${TRAIL})`;
-  ctx.fillRect(0, 0, W, H);
-  stepPhysics();
-  drawGrid();
-  drawBodies();
-  drawChargePreview();
-}
-
-// Input and UI helpers (keep same)
-const ring  = document.getElementById('charge-ring');
-const line  = document.getElementById('velocity-line');
-const hint  = document.getElementById('hint');
-const clearBtn = document.getElementById('clear-btn');
-let charging    = false;
-let chargeStart = 0;
-let startWX = 0, startWY = 0;
-let startSX = 0, startSY = 0;
-let currentSX = 0, currentSY = 0;
-let tutorialStep = 0;
-const steps = ["Tap & hold to create a star", "Now drag away to set velocity", "Release to launch!", "Tap 'Reset' to clear the board"];
-
-function updateTutorial() {
-  if (tutorialStep < steps.length) { hint.textContent = steps[tutorialStep]; hint.style.opacity = '1'; hint.classList.add('pulse'); if (tutorialStep === 3) clearBtn.classList.add('pulse'); else clearBtn.classList.remove('pulse'); } else { hint.style.opacity = '0'; clearBtn.classList.remove('pulse'); }
-}
-updateTutorial();
-function startCharge(sx, sy) {
-  charging = true; chargeStart = performance.now(); const w = fromScreen(sx, sy); startWX = w.x; startWY = w.y; startSX = sx; startSY = sy; currentSX = sx; currentSY = sy; ring.style.display = 'block'; ring.style.left = sx + 'px'; ring.style.top = sy + 'px'; line.style.display = 'block'; line.style.left = sx + 'px'; line.style.top = sy + 'px'; if (tutorialStep === 0) { tutorialStep = 1; updateTutorial(); }
-}
-function moveCharge(sx, sy) {
-  if (!charging) return; currentSX = sx; currentSY = sy; if (tutorialStep === 1 && (Math.abs(sx - startSX) > 20 || Math.abs(sy - startSY) > 20)) { tutorialStep = 2; updateTutorial(); }
-}
-function releaseCharge() {
-  if (!charging) return; charging = false; ring.style.display = 'none'; line.style.display = 'none'; const held = Math.min(performance.now() - chargeStart, MAX_CHARGE); const mass = MASS_MIN + (held / MAX_CHARGE) * (MASS_MAX - MASS_MIN); const dx = (currentSX - startSX); const dy = (currentSY - startSY); const spawnProj = toScreen(startWX, startWY); const vScale = 0.008 / spawnProj.s; bodies.push(new Body(startWX, startWY, mass, dx * vScale, dy * vScale / Y_SQUISH)); if (tutorialStep === 2) { tutorialStep = 3; updateTutorial(); }
-}
-window.resetSim = () => {
-  bodies = []; const R = Math.min(W, H) * 0.36; bodies.push(new Body(0, 0, 700, 0, 0)); bodies.push(spawnOrbiter(0, 0, 700, R * 0.44, 25, 1)); bodies.push(spawnOrbiter(0, 0, 700, R * 0.66, 50, -1)); bodies.push(spawnOrbiter(0, 0, 700, R * 0.90, 18, 1)); if (tutorialStep === 3) { tutorialStep = 4; updateTutorial(); }
-};
-function drawChargePreview() {
-  if (!charging) return; const held = Math.min(performance.now() - chargeStart, MAX_CHARGE); const frac = held / MAX_CHARGE; const mass = MASS_MIN + frac * (MASS_MAX - MASS_MIN); const radius = massToRadius(mass); const [r, g, b] = massToColor(mass); const sz = radius * 2 + 12; ring.style.width = sz + 'px'; ring.style.height = sz + 'px'; ring.style.borderColor = `rgba(${r},${g},${b},0.7)`; ring.style.boxShadow = `0 0 ${8 + frac * 20}px rgba(${r},${g},${b},0.4)`; const dx = currentSX - startSX; const dy = currentSY - startSY; const dist = Math.sqrt(dx*dx + dy*dy); const angle = Math.atan2(dy, dx); line.style.width = dist + 'px'; line.style.transform = `rotate(${angle}rad)`; line.style.background = `rgba(${r},${g},${b},0.6)`;
-}
-window.addEventListener('pointerdown', e => { if (e.target === canvas) { e.preventDefault(); _pointerDown = true; startCharge(e.clientX, e.clientY); } }, { passive: false });
-window.addEventListener('pointermove', e => { if (_pointerDown) moveCharge(e.clientX, e.clientY); });
-window.addEventListener('pointerup', e => { if (_pointerDown) { _pointerDown = false; releaseCharge(); } });
-window.addEventListener('pointercancel', e => { if (_pointerDown) { _pointerDown = false; releaseCharge(); } });
-let _pointerDown = false;
-frame();
-</script>
+<script type="module" src="/src/main.js"></script>
 </body>
 </html>
