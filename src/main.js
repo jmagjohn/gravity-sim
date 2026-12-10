@@ -10,7 +10,7 @@ const SIM_RATE = 60;           // simulation time units per real second at 1×
 const MAX_SUB_DT = 0.25;       // largest integrator step
 const MAX_BODIES = 90;
 const MAX_DUST = 1800;
-const M_MIN = 3, M_MAX = 12000, HOLD_MS = 3600;
+const M_MIN = 8, M_MAX = 12000, HOLD_MS = 3000;
 const LAUNCH_K = 0.022;        // drag distance (world) → velocity
 const PRED_DT = 0.5, PRED_STEPS = 1100;
 const TRAIL_LEN = 150, TRAIL_EVERY = 1.6;
@@ -32,9 +32,9 @@ function kindOf(m) {
   return 'hole';
 }
 function radiusOf(m, kind) {
-  if (kind === 'star') return 1.5 * Math.cbrt(m) + 6;
-  if (kind === 'hole') return 6 + 0.2 * Math.sqrt(m);
-  return 1.8 * Math.cbrt(m) + 1;
+  if (kind === 'star') return 3.4 * Math.cbrt(m) + 24;
+  if (kind === 'hole') return 10 + 0.26 * Math.sqrt(m);
+  return 4.4 * Math.cbrt(m) + 4;
 }
 const PLANET_COLORS = [[96,165,214],[86,190,160],[204,122,92],[214,184,134],[132,152,224],[176,204,212],[150,190,110]];
 const GIANT_COLORS  = [[218,172,120],[204,142,100],[160,192,214],[226,204,160],[190,160,200]];
@@ -180,9 +180,10 @@ function merge(a, b) {
   const order = ['rock', 'planet', 'giant', 'star', 'hole'];
   const massKind = kindOf(m);
   a.m = m;
-  if (order.indexOf(massKind) > order.indexOf(a.kind)) { a.kind = massKind; a.r = radiusOf(m, massKind); }
-  else if (a.kind === massKind) a.r = Math.max(a.r, radiusOf(m, massKind));
-  else a.r = Math.cbrt(a.r ** 3 + b.r ** 3 * 0.5);
+  // Grow by combined volume; jump to the new class's size only when the class changes.
+  if (order.indexOf(massKind) > order.indexOf(a.kind)) { a.kind = massKind; a.r = Math.max(radiusOf(m, massKind), a.r); }
+  else if (a.kind === 'hole') a.r = radiusOf(m, 'hole');
+  else a.r = Math.cbrt(a.r ** 3 + b.r ** 3);
   if (a.kind !== oldKind || a.kind === 'star') a.color = colorFor(a.kind, m, a.kind === oldKind ? a.color : null);
   b.dead = true;
 
@@ -247,7 +248,7 @@ const SCENES = {
     build() {
       // Planets are light next to the sun and spaced over 4 mutual Hill radii apart,
       // moons sit within a third of their planet's Hill sphere: a system that lasts.
-      const sun = addBody(makeBody(0, 0, 0, 0, 4500, [255,228,176]));
+      const sun = addBody(makeBody(0, 0, 0, 0, 4500, [255,228,176], { kind: 'star', r: 34 }));
       addBody(orbiter(sun, 75, 1, undefined, 1, [150,140,130], { kind: 'rock', r: 4 }));
       addBody(orbiter(sun, 120, 3, undefined, 1, [214,184,134], { kind: 'planet', r: 6 }));
       const p3 = addBody(orbiter(sun, 210, 30, undefined, 1, [96,165,214], { kind: 'planet', r: 7 }));
@@ -261,8 +262,8 @@ const SCENES = {
     name: 'Binary stars', desc: 'Two suns dancing, with planets circling both', fit: 600,
     build() {
       const m = 800, d = 160, v = Math.sqrt(G * m / (2 * d));
-      const a = addBody(makeBody(-d / 2, 0, 0, -v, m));
-      const b = addBody(makeBody(d / 2, 0, 0, v, m * 0.999));
+      const a = addBody(makeBody(-d / 2, 0, 0, -v, m, null, { kind: 'star', r: 26 }));
+      const b = addBody(makeBody(d / 2, 0, 0, v, m * 0.999, null, { kind: 'star', r: 26 }));
       const bary = { x: 0, y: 0, vx: 0, vy: 0, m: a.m + b.m };
       addBody(orbiter(bary, 430, 2, undefined, 1, [96,190,160], { kind: 'planet', r: 6 }));
       addBody(orbiter(bary, 590, 6, undefined, 1, [204,122,92], { kind: 'planet', r: 9 }));
@@ -275,9 +276,9 @@ const SCENES = {
       const m = 900, L = 150, s = Math.sqrt(G * m / L);
       const x1 = -0.97000436 * L, y1 = 0.24308753 * L;
       const v3x = -0.93240737 * s, v3y = -0.86473146 * s;
-      addBody(makeBody(x1, y1, -v3x / 2, -v3y / 2, m, [255,170,100]));
-      addBody(makeBody(-x1, -y1, -v3x / 2, -v3y / 2, m, [255,232,196]));
-      addBody(makeBody(0, 0, v3x, v3y, m, [178,204,255]));
+      addBody(makeBody(x1, y1, -v3x / 2, -v3y / 2, m, [255,170,100], { kind: 'star', r: 24 }));
+      addBody(makeBody(-x1, -y1, -v3x / 2, -v3y / 2, m, [255,232,196], { kind: 'star', r: 24 }));
+      addBody(makeBody(0, 0, v3x, v3y, m, [178,204,255], { kind: 'star', r: 24 }));
     },
   },
   blackhole: {
@@ -285,7 +286,7 @@ const SCENES = {
     build() {
       const bh = addBody(makeBody(0, 0, 0, 0, 9000));
       dustRing(bh, 70, 360, 1100, 1, 1, 0.03);
-      addBody(orbiter(bh, 470, 1100));
+      addBody(orbiter(bh, 470, 1100, undefined, 1, null, { kind: 'star', r: 28 }));
     },
   },
   galaxies: {
@@ -300,7 +301,7 @@ const SCENES = {
   rings: {
     name: 'Ringed giant', desc: 'Shepherd moons carving gaps in a ring', fit: 200,
     build() {
-      const p = addBody(makeBody(0, 0, 0, 0, 560, [226,204,160]));
+      const p = addBody(makeBody(0, 0, 0, 0, 560, [226,204,160], { kind: 'giant', r: 22 }));
       dustRing(p, 42, 70, 600, 0, 1, 0.004);
       dustRing(p, 82, 112, 700, 0, 1, 0.004);
       addBody(orbiter(p, 76, 2.4, 0));
