@@ -17,7 +17,7 @@ const LAUNCH_K = 0.022;        // drag distance (world) → velocity
 const PRED_DT = 0.5, PRED_STEPS = 1100;
 const TRAIL_LEN = 150, TRAIL_EVERY = 1.6;
 const SPEEDS = [0.25, 0.5, 1, 2, 4];
-const MAX_LENS = 24, MAX_PANELS = 8;
+const MAX_LENS = 24, MAX_PANELS = 8, MAX_WAVES = 4;
 
 const KINDS = {
   rock:   { name: 'Asteroid' },
@@ -148,8 +148,85 @@ function step(dt) {
   computeAcc();
   for (const b of bodies) { b.vx += b.ax * h; b.vy += b.ay * h; }
   for (const p of dust)   { p.vx += p.ax * h; p.vy += p.ay * h; }
+  inspiral(dt);
   simTime += dt;
   collide();
+}
+
+// ── Gravitational waves ──────────────────────────────────────────────────────
+// Two black holes radiate orbital energy as gravitational waves, so a pair spirals
+// in faster and faster (the damping grows as 1/r⁴, like the real thing) and merges.
+const GW_K = 1.2e-5, GW_RANGE = 700;
+let chirpAt = 0;
+function inspiral(dt) {
+  let holes = null;
+  for (const b of bodies) if (b.kind === 'hole') (holes ||= []).push(b);
+  if (!holes || holes.length < 2) return;
+  for (let i = 0; i < holes.length; i++) for (let j = i + 1; j < holes.length; j++) {
+    const a = holes[i], b = holes[j];
+    const dx = b.x - a.x, dy = b.y - a.y, r = Math.hypot(dx, dy);
+    if (r > GW_RANGE) continue;
+    const M = a.m + b.m;
+    const f = Math.min(0.2, GW_K * a.m * b.m * M / (r * r * r * r) * dt);
+    const rvx = a.vx - b.vx, rvy = a.vy - b.vy;
+    a.vx -= rvx * f * b.m / M; a.vy -= rvy * f * b.m / M;   // momentum is conserved
+    b.vx += rvx * f * a.m / M; b.vy += rvy * f * a.m / M;
+    // As they close in, the pair "chirps": faint ripples, closer together each time.
+    const now = performance.now() / 1000;
+    if (r < 340 && now - chirpAt > Math.max(0.16, r / 340 * 0.9)) {
+      chirpAt = now;
+      emitWave((a.x * a.m + b.x * b.m) / M, (a.y * a.m + b.y * b.m) / M, { amp: 3 + 5 * (1 - r / 340), color: 0.12 + 0.25 * (1 - r / 340), life: 1.6, width: 26, tail: 90, chirp: true });
+    }
+  }
+}
+
+let waves = [];
+function emitWave(x, y, o = {}) {
+  const w = { x, y, t: o.delay ? -o.delay : 0, life: o.life ?? 3.2, speed: o.speed ?? 430, amp: o.amp ?? 14,
+              width: o.width ?? 42, tail: o.tail ?? 260, color: o.color ?? 1, phase: Math.random(), chirp: !!o.chirp };
+  waves.push(w);
+  if (waves.length > 10) { const i = waves.findIndex(v => v.chirp); waves.splice(i >= 0 ? i : 0, 1); }
+  return w;
+}
+function emitMergerWaves(x, y, strength) {
+  waves = waves.filter(w => !w.chirp);
+  const k = clamp(strength, 0.35, 1);
+  emitWave(x, y, { amp: 22 * k, color: 1.0 * k, width: 46, tail: 300, life: 3.6 });
+  emitWave(x, y, { amp: 14 * k, color: 0.7 * k, width: 38, tail: 230, life: 3.4, delay: 0.25 });
+  emitWave(x, y, { amp: 8 * k, color: 0.45 * k, width: 30, tail: 170, life: 3.0, delay: 0.5 });
+}
+function updateWaves(dtReal) {
+  if (!waves.length) return;
+  if (!paused) for (const w of waves) w.t += dtReal;
+  waves = waves.filter(w => w.t < w.life);
+  if (paused) return;
+  // The passing wave really does shove the dust in and out.
+  for (const w of waves) {
+    if (w.t <= 0 || w.chirp) continue;
+    const R = w.speed * w.t, fade = (1 - w.t / w.life) ** 2, band = w.width * 1.6;
+    const kick = w.amp * 0.05 * fade * dtReal * 60;
+    for (const p of dust) {
+      const dx = p.x - w.x, dy = p.y - w.y, d = Math.hypot(dx, dy) + 1e-3, u = d - R;
+      if (u > band || u < -band * 2) continue;
+      const push = kick * Math.exp(-(u * u) / (w.width * w.width)) * Math.sin(u * 6.2832 / (w.width * 1.7));
+      p.vx += dx / d * push; p.vy += dy / d * push;
+    }
+  }
+}
+const waveData = { a: new Float32Array(MAX_WAVES * 4), b: new Float32Array(MAX_WAVES * 4), n: 0 };
+function collectWaves() {
+  waveData.n = 0; waveData.a.fill(0); waveData.b.fill(0);
+  const live = waves.filter(w => w.t > 0).sort((u, v) => (v.chirp ? 0 : 1) - (u.chirp ? 0 : 1) || v.amp - u.amp).slice(0, MAX_WAVES);
+  for (const w of live) {
+    const c = project(w.x, w.y);   // centred on the hole, down in its gravity well
+    const fade = (1 - w.t / w.life) ** 2, z = cam.zoom * DPR, i = waveData.n * 4;
+    waveData.a[i] = c.x * DPR; waveData.a[i + 1] = c.y * DPR; waveData.a[i + 2] = w.speed * w.t * z;
+    waveData.a[i + 3] = w.amp * fade * Math.sqrt(cam.zoom) * DPR;
+    waveData.b[i] = w.width * Math.max(0.5, cam.zoom) * DPR; waveData.b[i + 1] = w.tail * Math.max(0.5, cam.zoom) * DPR;
+    waveData.b[i + 2] = w.phase; waveData.b[i + 3] = w.color * fade;
+    waveData.n++;
+  }
+  return waveData;
 }
 
 function collide() {
@@ -189,6 +266,11 @@ function merge(a, b) {
   a.x = (a.x * a.m + b.x * b.m) / m; a.y = (a.y * a.m + b.y * b.m) / m;
   a.vx = (a.vx * a.m + b.vx * b.m) / m; a.vy = (a.vy * a.m + b.vy * b.m) / m;
   const oldKind = a.kind;
+  if (oldKind === 'hole' && b.kind === 'hole') {
+    emitMergerWaves(a.x, a.y, 4 * Math.min(a.m, m - a.m) / m * 1.2);
+    effects.push({ x: a.x, y: a.y, t: 0, life: 1.6, r: 140, color: [220, 200, 255] });
+    toast('Black holes merged · gravitational waves');
+  }
   const order = ['rock', 'planet', 'giant', 'star', 'hole'];
   const massKind = kindOf(m);
   a.m = m;
@@ -322,6 +404,18 @@ const SCENES = {
       addBody(orbiter(bh, 470, 1100, undefined, 1, null, { kind: 'star', r: 28 }));
     },
   },
+  merger: {
+    name: 'Black hole merger', desc: 'Two black holes spiral in and collide, sending out gravitational waves', fit: 420,
+    build() {
+      const m = 5000, d = 300, v = Math.sqrt(G * m / (2 * d));
+      const a = addBody(makeBody(-d / 2, 0, 0, -v, m));
+      const b = addBody(makeBody(d / 2, 0, 0, v, m));
+      dustRing(a, 34, 100, 500, 1, 1);
+      dustRing(b, 34, 100, 500, 3, 1);
+      const bary = { x: 0, y: 0, vx: 0, vy: 0, m: 2 * m };
+      dustRing(bary, 330, 520, 900, 2, 1, 0.03);
+    },
+  },
   galaxies: {
     name: 'Galaxy collision', desc: 'Two spinning galaxies fall into each other', fit: 600,
     build() {
@@ -348,7 +442,7 @@ const SCENES = {
 function loadScene(id, announce = false) {
   if (!SCENES[id]) id = 'solar';
   scenario = id; persist();
-  bodies = []; dust = []; effects = []; simTime = 0; accDirty = true; asteroidCount = 0;
+  bodies = []; dust = []; effects = []; waves = []; simTime = 0; accDirty = true; asteroidCount = 0;
   SCENES[id].build();
   // Zero the net momentum so the whole system doesn't drift off screen.
   let px = 0, py = 0, mt = 0;
@@ -476,6 +570,11 @@ uniform int uLensN;
 uniform vec4 uRect[${MAX_PANELS}];
 uniform vec4 uRectP[${MAX_PANELS}];
 uniform int uRectN;
+uniform vec4 uWave[${MAX_WAVES}];   // centre x, y, radius, ripple amplitude (device px)
+uniform vec4 uWaveB[${MAX_WAVES}];  // ring width, tail length (px), hue phase, colour strength
+uniform int uWaveN;
+uniform float uSquish;
+uniform float uTime;
 
 vec3 starsAt(vec2 q) {
   vec2 c = q / uDpr;
@@ -500,10 +599,38 @@ vec3 lensAt(vec2 p) {
   return vec3(off, hole);
 }
 
+vec3 hue(float h) { return clamp(abs(mod(h * 6.0 + vec3(0.0, 4.0, 2.0), 6.0) - 3.0) - 1.0, 0.0, 1.0); }
+
+// Gravitational waves from merging black holes: an expanding ripple that shoves
+// everything behind it in and out radially, trailing a band of shifting colour.
+vec2 waveAt(vec2 p, out vec3 wc) {
+  vec2 off = vec2(0.0); wc = vec3(0.0);
+  for (int i = 0; i < ${MAX_WAVES}; i++) {
+    if (i >= uWaveN) break;
+    vec4 A = uWave[i]; vec4 B = uWaveB[i];
+    vec2 d = p - A.xy; d.y /= uSquish;               // rings lie flat in the tilted plane
+    float r = length(d) + 1e-3;
+    float u = r - A.z;                                // > 0 ahead of the front, < 0 behind it
+    float w = B.x, tail = B.y;
+    float env = u > 0.0 ? exp(-(u * u) / (w * w)) : exp(u / tail);
+    if (env < 0.003) continue;
+    vec2 dir = d / r; dir.y *= uSquish;
+    float k = 6.2831853 / (w * 1.7);
+    off += dir * A.w * env * sin(u * k);
+    float cm = u > 0.0 ? exp(-(u * u) / (w * w * 0.35)) : exp(u / (tail * 0.4));
+    float ang = atan(d.y, d.x);
+    vec3 c = hue(fract(ang / 6.2831853 * 2.0 + u / (tail * 0.45) - uTime * 0.35 + B.z));
+    wc += c * cm * B.w * (0.6 + 0.4 * sin(u * k * 0.5 - uTime * 4.0));
+  }
+  return off;
+}
+
 vec3 comp(vec2 p, vec3 lz) {
-  vec3 bg = starsAt(p - lz.xy) * (1.0 - lz.z);
-  vec4 sc = texture2D(uScene, clamp(p / uRes, 0.0, 1.0));
-  return bg * (1.0 - sc.a) + sc.rgb;
+  vec3 wc;
+  vec2 wo = waveAt(p, wc);
+  vec3 bg = starsAt(p - lz.xy - wo) * (1.0 - lz.z);
+  vec4 sc = texture2D(uScene, clamp((p - wo) / uRes, 0.0, 1.0));
+  return bg * (1.0 - sc.a) + sc.rgb + wc * 0.42;
 }
 
 float sdBox(vec2 p, vec4 R, float r) {
@@ -670,7 +797,8 @@ function createGL() {
   const loc = gl.getAttribLocation(prog, 'aPos'); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
   const U = n => gl.getUniformLocation(prog, n);
   const u = { res: U('uRes'), dpr: U('uDpr'), stars: U('uStars'), neb: U('uNeb'), scene: U('uScene'), pan: U('uPan'),
-              lens: U('uLens'), lensN: U('uLensN'), rect: U('uRect'), rectP: U('uRectP'), rectN: U('uRectN') };
+              lens: U('uLens'), lensN: U('uLensN'), rect: U('uRect'), rectP: U('uRectP'), rectN: U('uRectN'),
+              wave: U('uWave'), waveB: U('uWaveB'), waveN: U('uWaveN'), squish: U('uSquish'), time: U('uTime') };
   const tex = (unit, src, mip) => {
     const t = gl.createTexture(); gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, t);
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, unit === 2);
@@ -688,7 +816,7 @@ function createGL() {
   return {
     gl,
     resize(pw, ph) { gl.viewport(0, 0, pw, ph); },
-    draw(lenses, panels) {
+    draw(lenses, panels, waves) {
       gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, sceneTex);
       gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, scene);
@@ -700,6 +828,8 @@ function createGL() {
       rectArr.fill(0); rectP.fill(0);
       rectArr.set(panels.rect.subarray(0, panels.n * 4)); rectP.set(panels.p.subarray(0, panels.n * 4));
       gl.uniform4fv(u.rect, rectArr); gl.uniform4fv(u.rectP, rectP); gl.uniform1i(u.rectN, panels.n);
+      gl.uniform4fv(u.wave, waves.a); gl.uniform4fv(u.waveB, waves.b); gl.uniform1i(u.waveN, waves.n);
+      gl.uniform1f(u.squish, 1 - 0.52 * cam.tilt); gl.uniform1f(u.time, performance.now() / 1000 % 1000);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     },
   };
@@ -1068,6 +1198,7 @@ function frame(now) {
   cam.tilt += ((settings.tilt ? 1 : 0) - cam.tilt) * Math.min(1, dtReal * 6);
 
   if (spray) emitSpray(dtReal);
+  updateWaves(dtReal);
   if (!paused) {
     let adv = dtReal * SIM_RATE * SPEEDS[speedIdx];
     const nSub = Math.min(64, Math.ceil(adv / MAX_SUB_DT));
@@ -1089,7 +1220,7 @@ function frame(now) {
   drawEffects(dtReal);
   drawAim(now, time);
 
-  if (gfx) gfx.draw(collectLenses(), collectPanels());
+  if (gfx) gfx.draw(collectLenses(), collectPanels(), collectWaves());
 
   if (now - statsT > 250) { statsT = now; updateStats(); }
 }
@@ -1212,6 +1343,7 @@ const SCENE_ART = {
   binary: '<circle cx="11" cy="17" r="4.5" fill="#ffd38a"/><circle cx="23" cy="17" r="4.5" fill="#ffe8c4"/><ellipse cx="17" cy="17" rx="15" ry="11" stroke="currentColor" stroke-opacity=".3" fill="none"/>',
   figure8: '<path d="M17 17c-4-6-12-6-12 0s8 6 12 0 12-6 12 0-8 6-12 0z" stroke="currentColor" stroke-opacity=".4" fill="none"/><circle cx="5" cy="17" r="3" fill="#ffaa64"/><circle cx="29" cy="17" r="3" fill="#ffe8c4"/><circle cx="17" cy="17" r="3" fill="#b2ccff"/>',
   blackhole: '<ellipse cx="17" cy="17" rx="15" ry="6" fill="none" stroke="#ffb46e" stroke-width="3" stroke-opacity=".7"/><circle cx="17" cy="17" r="5.5" fill="#000" stroke="#ffe2be" stroke-width="1"/>',
+  merger: '<circle cx="11" cy="17" r="4" fill="#000" stroke="#ffe2be"/><circle cx="23" cy="17" r="4" fill="#000" stroke="#ffe2be"/><circle cx="17" cy="17" r="10" fill="none" stroke="#c49cff" stroke-opacity=".7"/><circle cx="17" cy="17" r="15" fill="none" stroke="#7cd4ff" stroke-opacity=".45"/>',
   galaxies: '<path d="M9 13c3-4 8-1 6 2s-7 2-6-2zM9 13c-2 5 4 8 7 5" stroke="#ffc48c" fill="none" stroke-width="1.5"/><path d="M25 21c-3 4-8 1-6-2s7-2 6 2zM25 21c2-5-4-8-7-5" stroke="#96c8ff" fill="none" stroke-width="1.5"/>',
   rings: '<circle cx="17" cy="17" r="6.5" fill="#e2cca0"/><ellipse cx="17" cy="17" rx="15" ry="4.5" fill="none" stroke="#ffe2be" stroke-opacity=".7" stroke-width="2"/>',
   empty: '<circle cx="17" cy="17" r="12" fill="none" stroke="currentColor" stroke-opacity=".3" stroke-dasharray="2 3"/>',
