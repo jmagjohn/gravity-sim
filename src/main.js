@@ -8,8 +8,10 @@ const G = 1;
 const SOFT2 = 4;               // gravitational softening (world units²)
 const SIM_RATE = 60;           // simulation time units per real second at 1×
 const MAX_SUB_DT = 0.25;       // largest integrator step
-const MAX_BODIES = 90;
-const MAX_DUST = 1800;
+const MAX_BODIES = 160;
+const MAX_DUST = 5000;
+const MAX_ASTEROIDS = 80;
+const HEAVY = 5;               // bodies lighter than this don't pull on dust or bend the grid
 const M_MIN = 8, M_MAX = 12000, HOLD_MS = 3000;
 const LAUNCH_K = 0.022;        // drag distance (world) → velocity
 const PRED_DT = 0.5, PRED_STEPS = 1100;
@@ -92,13 +94,23 @@ function makeBody(x, y, vx, vy, m, color, look) {
   return { id: nextId++, x, y, vx, vy, ax: 0, ay: 0, m, kind, r: look?.r || radiusOf(m, kind),
            color: color || colorFor(kind, m), trail: [], lastTrail: -1e9, dead: false, spin: Math.random() * TAU };
 }
-function addBody(b) { if (bodies.length < MAX_BODIES) { bodies.push(b); accDirty = true; } return b; }
+function addBody(b) {
+  if (bodies.length < MAX_BODIES) { bodies.push(b); accDirty = true; if (b.asteroid) asteroidCount++; }
+  return b;
+}
 function addDust(x, y, vx, vy, c = 0) { if (dust.length < MAX_DUST) dust.push({ x, y, vx, vy, ax: 0, ay: 0, c, dead: false }); }
 
 // ═══════════════════════════════════════════════════════════════════════════
 //  Physics: velocity-Verlet (kick-drift-kick), symplectic so orbits stay put
 // ═══════════════════════════════════════════════════════════════════════════
+// Bodies heavy enough to matter for dust, the grid and the gravity well.
+// Asteroids are far too light to visibly pull on anything, so skipping them keeps
+// thousands of dust grains cheap.
+let heavy = [];
+function refreshHeavy() { heavy = bodies.filter(b => b.m >= HEAVY); }
+
 function computeAcc() {
+  refreshHeavy();
   const n = bodies.length;
   for (let i = 0; i < n; i++) { bodies[i].ax = 0; bodies[i].ay = 0; }
   for (let i = 0; i < n; i++) {
@@ -115,8 +127,8 @@ function computeAcc() {
   for (let k = 0; k < dust.length; k++) {
     const p = dust[k];
     let ax = 0, ay = 0;
-    for (let i = 0; i < n; i++) {
-      const b = bodies[i];
+    for (let i = 0; i < heavy.length; i++) {
+      const b = heavy[i];
       const dx = b.x - p.x, dy = b.y - p.y;
       const r2 = dx * dx + dy * dy;
       if (r2 < b.r * b.r) { p.dead = true; break; }
@@ -158,7 +170,7 @@ function collide() {
   }
   const far = 25000;
   for (const b of bodies) if (!b.dead && (Math.abs(b.x - cam.x) > far || Math.abs(b.y - cam.y) > far)) { b.dead = true; changed = true; }
-  if (changed) { bodies = bodies.filter(b => !b.dead); accDirty = true; }
+  if (changed) { bodies = bodies.filter(b => !b.dead); accDirty = true; asteroidCount = bodies.reduce((n, b) => n + (b.asteroid ? 1 : 0), 0); }
   const dfar = 9000;
   let dd = false;
   for (const p of dust) if (p.dead || Math.abs(p.x - cam.x) > dfar || Math.abs(p.y - cam.y) > dfar) { p.dead = true; dd = true; }
@@ -231,6 +243,25 @@ function orbiter(att, r, m, angle = Math.random() * TAU, dir = 1, color, look) {
   const v = circularVelocity(x, y, att, m, dir);
   return makeBody(x, y, v.vx, v.vy, m, color, look);
 }
+// Small rocky bodies that ride along with dust: visible, collidable, but too light
+// to disturb anything they orbit.
+let asteroidCount = 0;
+function addAsteroid(x, y, vx, vy) {
+  if (asteroidCount >= MAX_ASTEROIDS || bodies.length >= MAX_BODIES) return null;
+  const g = 112 + Math.random() * 56, warm = Math.random() * 18;
+  const b = makeBody(x, y, vx, vy, 0.4 + Math.random() * 1.2, [g + warm, g + warm * 0.5, g - 6], { kind: 'rock', r: 3.5 + Math.random() * 4 });
+  b.asteroid = true;
+  return addBody(b);
+}
+function asteroidRing(att, r0, r1, count, dir = 1) {
+  for (let i = 0; i < count; i++) {
+    const r = lerp(r0, r1, Math.random()), a = Math.random() * TAU;
+    const x = att.x + Math.cos(a) * r, y = att.y + Math.sin(a) * r;
+    const v = circularVelocity(x, y, att, 0, dir);
+    addAsteroid(x, y, v.vx, v.vy);
+  }
+}
+
 function dustRing(att, r0, r1, count, c = 0, dir = 1, jitter = 0.02) {
   for (let i = 0; i < count; i++) {
     const r = Math.sqrt(lerp(r0 * r0, r1 * r1, Math.random()));
@@ -253,7 +284,8 @@ const SCENES = {
       addBody(orbiter(sun, 120, 3, undefined, 1, [214,184,134], { kind: 'planet', r: 6 }));
       const p3 = addBody(orbiter(sun, 210, 30, undefined, 1, [96,165,214], { kind: 'planet', r: 7 }));
       addBody(orbiter(p3, 9, 0.2, undefined, 1, [170,166,160], { kind: 'rock', r: 2 }));
-      dustRing(sun, 275, 312, 280, 0);
+      dustRing(sun, 275, 312, 380, 0);
+      asteroidRing(sun, 280, 306, 14);
       const g = addBody(orbiter(sun, 465, 60, undefined, 1, [218,172,120], { kind: 'giant', r: 13 }));
       addBody(orbiter(g, 24, 0.4, undefined, 1, [180,176,170], { kind: 'rock', r: 3 }));
     },
@@ -285,7 +317,8 @@ const SCENES = {
     name: 'Black hole', desc: 'An accretion disk that bends the stars behind it', fit: 480,
     build() {
       const bh = addBody(makeBody(0, 0, 0, 0, 9000));
-      dustRing(bh, 70, 360, 1100, 1, 1, 0.03);
+      dustRing(bh, 70, 360, 1800, 1, 1, 0.03);
+      asteroidRing(bh, 140, 340, 12);
       addBody(orbiter(bh, 470, 1100, undefined, 1, null, { kind: 'star', r: 28 }));
     },
   },
@@ -294,16 +327,17 @@ const SCENES = {
     build() {
       const a = addBody(makeBody(-430, -150, 0.75, 0.32, 6000));
       const b = addBody(makeBody(430, 150, -0.75, -0.32, 6000));
-      dustRing(a, 34, 230, 800, 1, 1);
-      dustRing(b, 34, 230, 800, 3, -1);
+      dustRing(a, 34, 230, 1300, 1, 1);
+      dustRing(b, 34, 230, 1300, 3, -1);
     },
   },
   rings: {
     name: 'Ringed giant', desc: 'Shepherd moons carving gaps in a ring', fit: 200,
     build() {
       const p = addBody(makeBody(0, 0, 0, 0, 560, [226,204,160], { kind: 'giant', r: 22 }));
-      dustRing(p, 42, 70, 600, 0, 1, 0.004);
-      dustRing(p, 82, 112, 700, 0, 1, 0.004);
+      dustRing(p, 42, 70, 900, 0, 1, 0.004);
+      dustRing(p, 82, 112, 1100, 0, 1, 0.004);
+      asteroidRing(p, 88, 108, 6);
       addBody(orbiter(p, 76, 2.4, 0));
       addBody(orbiter(p, 150, 9, 2));
     },
@@ -314,7 +348,7 @@ const SCENES = {
 function loadScene(id, announce = false) {
   if (!SCENES[id]) id = 'solar';
   scenario = id; persist();
-  bodies = []; dust = []; effects = []; simTime = 0; accDirty = true;
+  bodies = []; dust = []; effects = []; simTime = 0; accDirty = true; asteroidCount = 0;
   SCENES[id].build();
   // Zero the net momentum so the whole system doesn't drift off screen.
   let px = 0, py = 0, mt = 0;
@@ -333,7 +367,7 @@ const DEPTH_K = 2.6, DEPTH_CAP = 150;
 function wellDepth(wx, wy) {
   if (cam.tilt < 0.01) return 0;
   let s = 0;
-  for (const b of bodies) {
+  for (const b of heavy) {
     const dx = b.x - wx, dy = b.y - wy, c = b.r * 1.5 + 25;
     s += b.m / Math.sqrt(dx * dx + dy * dy + c * c);
   }
@@ -731,7 +765,7 @@ function drawGrid() {
   y0 = Math.floor((y0 - step * 2) / step) * step; y1 = Math.ceil((y1 + padY) / step) * step;
   const cols = Math.min(160, Math.round((x1 - x0) / step)), rows = Math.min(160, Math.round((y1 - y0) / step));
   const t = cam.tilt, pinchK = 1.7 * (1 - t);
-  const n = bodies.length;
+  const n = heavy.length;
   const PX = new Float32Array((cols + 1) * (rows + 1)), PY = new Float32Array((cols + 1) * (rows + 1));
   const squish = 1 - 0.52 * t, persp = 0.3 * t;
   for (let r = 0; r <= rows; r++) {
@@ -739,7 +773,7 @@ function drawGrid() {
       let wx = x0 + c * step, wy = y0 + r * step;
       let dx = 0, dy = 0, depth = 0;
       for (let i = 0; i < n; i++) {
-        const b = bodies[i];
+        const b = heavy[i];
         const ex = b.x - wx, ey = b.y - wy;
         const d = Math.sqrt(ex * ex + ey * ey) + 0.001;
         if (pinchK > 0) { const pull = Math.min(d * 0.6, b.m * pinchK / (d + 30)); dx += ex / d * pull; dy += ey / d * pull; }
@@ -922,10 +956,11 @@ function aimVelocity(a) {
 }
 
 function predict(nb) {
-  const n = bodies.length + 1, k = n - 1;
+  const src = bodies.filter(b => !b.asteroid);   // asteroids barely pull and would slow the forecast
+  const n = src.length + 1, k = n - 1;
   const X = new Float64Array(n), Y = new Float64Array(n), VX = new Float64Array(n), VY = new Float64Array(n),
         M = new Float64Array(n), R = new Float64Array(n), AX = new Float64Array(n), AY = new Float64Array(n);
-  bodies.forEach((b, i) => { X[i] = b.x; Y[i] = b.y; VX[i] = b.vx; VY[i] = b.vy; M[i] = b.m; R[i] = b.r; });
+  src.forEach((b, i) => { X[i] = b.x; Y[i] = b.y; VX[i] = b.vx; VY[i] = b.vy; M[i] = b.m; R[i] = b.r; });
   X[k] = nb.x; Y[k] = nb.y; VX[k] = nb.vx; VY[k] = nb.vy; M[k] = nb.m; R[k] = nb.r;
   const acc = () => {
     AX.fill(0); AY.fill(0);
@@ -945,7 +980,7 @@ function predict(nb) {
     for (let i = 0; i < n; i++) { VX[i] += AX[i] * h; VY[i] += AY[i] * h; }
     for (let j = 0; j < k; j++) {
       const dx = X[j] - X[k], dy = Y[j] - Y[k], lim = (R[j] + R[k]) * 0.75;
-      if (dx * dx + dy * dy < lim * lim) { impact = { x: X[k], y: Y[k], t: s * dt }; hit = bodies[j]; break; }
+      if (dx * dx + dy * dy < lim * lim) { impact = { x: X[k], y: Y[k], t: s * dt }; hit = src[j]; break; }
     }
     if (s % 3 === 0) pts.push(X[k], Y[k]);
     if (impact) { pts.push(X[k], Y[k]); break; }
@@ -1038,12 +1073,13 @@ function frame(now) {
     const nSub = Math.min(64, Math.ceil(adv / MAX_SUB_DT));
     const dt = adv / nSub;
     for (let i = 0; i < nSub; i++) step(dt);
-    for (const b of bodies) if (simTime - b.lastTrail >= TRAIL_EVERY) {
+    for (const b of bodies) if (!b.asteroid && simTime - b.lastTrail >= TRAIL_EVERY) {
       b.lastTrail = simTime; b.trail.push(b.x, b.y);
       if (b.trail.length > TRAIL_LEN * 2) b.trail.splice(0, b.trail.length - TRAIL_LEN * 2);
     }
   }
 
+  refreshHeavy();
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
   ctx.clearRect(0, 0, W, H);
   if (settings.grid) drawGrid();
@@ -1137,7 +1173,7 @@ function setTool(t, pulse = true) {
   toolBtns.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.tool === t)));
   placeLens(pulse);
   if (!aim && tutorialStep < 0) {
-    const tips = { fling: ['Fling', 'Hold to grow, drag to aim, release to launch'], orbit: ['Orbit', 'Hold to grow, release for a circular orbit. Drag to flip direction.'], dust: ['Dust', 'Paint with your finger. Every grain starts in orbit.'] };
+    const tips = { fling: ['Fling', 'Hold to grow, drag to aim, release to launch'], orbit: ['Orbit', 'Hold to grow, release for a circular orbit. Drag to flip direction.'], dust: ['Dust', 'Paint with your finger. Dust and asteroids start in orbit.'] };
     setHint(...tips[t]); clearTimeout(hintTimer); hintTimer = setTimeout(() => { if (!aim) setHint(null); }, 2600);
   }
 }
@@ -1233,9 +1269,10 @@ function releaseAim() {
   else { clearTimeout(hintTimer); hintTimer = setTimeout(() => { if (!aim) setHint(null); }, 1400); }
 }
 
-let sprayAcc = 0;
+let sprayAcc = 0, rockAcc = 0;
 function emitSpray(dtReal) {
-  sprayAcc += dtReal * 160;
+  sprayAcc += dtReal * 240;
+  rockAcc += dtReal * 2.6;      // a few asteroids per second, mixed in with the dust
   const w = unproject(spray.sx, spray.sy);
   const att = dominant(w.x, w.y);
   while (sprayAcc >= 1) {
@@ -1246,7 +1283,15 @@ function emitSpray(dtReal) {
     if (att) { const v = circularVelocity(x, y, att, 0, 1); vx = v.vx; vy = v.vy; }
     addDust(x, y, vx * (1 + (Math.random() - 0.5) * 0.02), vy * (1 + (Math.random() - 0.5) * 0.02), 0);
   }
-  if (dust.length >= MAX_DUST) setHint('Dust limit reached', 'Restart to clear the sky');
+  while (rockAcc >= 1) {
+    rockAcc -= 1;
+    const jr = 24 / cam.zoom;
+    const x = w.x + (Math.random() - 0.5) * jr, y = w.y + (Math.random() - 0.5) * jr;
+    let vx = 0, vy = 0;
+    if (att) { const v = circularVelocity(x, y, att, 0, 1); vx = v.vx; vy = v.vy; }
+    addAsteroid(x, y, vx, vy);
+  }
+  if (dust.length >= MAX_DUST) setHint('Dust limit reached', `${fmt(MAX_DUST)} grains in orbit. Restart to clear the sky.`);
 }
 
 glCanvas.addEventListener('contextmenu', e => e.preventDefault());
@@ -1347,7 +1392,7 @@ setSpeed(speedIdx);
 loadScene(scenario);
 showTutorial();
 if (document.fonts) document.fonts.ready.then(() => placeLens(false));
-if (new URLSearchParams(location.search).has('debug')) window.__g = { get bodies() { return bodies; }, get simTime() { return simTime; }, get quality() { return quality; } };
+if (new URLSearchParams(location.search).has('debug')) window.__g = { get bodies() { return bodies; }, get simTime() { return simTime; }, get quality() { return quality; }, get dust() { return dust; }, bench() { const t = performance.now(); for (let i = 0; i < 40; i++) computeAcc(); return (performance.now() - t) / 40; } };
 requestAnimationFrame(t => { lastT = t; frame(t); });
 
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
