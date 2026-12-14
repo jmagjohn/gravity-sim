@@ -14,13 +14,14 @@ watch black holes bend the starlight behind them. Installable as an app and work
 | **Dust** | Paint with your finger. Every grain starts in orbit, so you can draw rings. |
 
 Pinch or scroll to zoom; two fingers or right-drag to pan.
-Keys: `Space` pause, `1` `2` `3` tools, `[` `]` speed, `T` tilt, `R` restart, `Esc` cancel.
+The camera follows the heaviest body (or the shared centre of near-equal twins); panning turns that off.
+Keys: `Space` pause, `1` `2` `3` tools, `[` `]` speed, `T` tilt, `F` follow, `R` restart, `Esc` cancel.
 
 ## How it works
 
 - **Physics:** N-body gravity with a symplectic (velocity-Verlet) integrator and fixed substeps,
-  so orbits keep their energy instead of spiralling. Dust is massless and cheap, so thousands of
-  grains can orbit at once. Collisions merge bodies, conserving momentum, and hard hits throw debris.
+  so orbits keep their energy instead of spiralling. Dust is massless, feels only heavy bodies and steps at half rate,
+  so up to 12,000 grains can orbit at once. Collisions merge bodies, conserving momentum, and hard hits throw debris.
 - **Rendering:** the scene is drawn to an offscreen 2D canvas and composited in one WebGL pass
   with a procedural starfield. Heavy bodies bend that starfield (thin-lens deflection).
 - **Liquid glass:** the UI panels are painted by the same shader, using each element's

@@ -9,7 +9,7 @@ const SOFT2 = 4;               // gravitational softening (world units²)
 const SIM_RATE = 60;           // simulation time units per real second at 1×
 const MAX_SUB_DT = 0.25;       // largest integrator step
 const MAX_BODIES = 160;
-const MAX_DUST = 5000;
+const MAX_DUST = 12000;
 const MAX_ASTEROIDS = 80;
 const HEAVY = 5;               // bodies lighter than this don't pull on dust or bend the grid
 const M_MIN = 8, M_MAX = 12000, HOLD_MS = 3000;
@@ -68,7 +68,7 @@ let simTime = 0, nextId = 1, accDirty = true;
 let paused = false, speedIdx = 2, tool = 'fling', scenario = 'solar';
 const store = (() => { try { return window.localStorage; } catch { return null; } })();
 const saved = (() => { try { return JSON.parse(store?.getItem('gravity.v2') || '{}'); } catch { return {}; } })();
-const settings = Object.assign({ trails: true, grid: true, lensing: true, tilt: true, predict: true }, saved.settings || {});
+const settings = Object.assign({ trails: true, grid: true, lensing: true, tilt: true, predict: true, follow: true }, saved.settings || {});
 if (saved.tool) tool = saved.tool;
 if (saved.scenario) scenario = saved.scenario;
 function persist() { try { store?.setItem('gravity.v2', JSON.stringify({ settings, tool, scenario, tutorialDone })); } catch {} }
@@ -124,6 +124,11 @@ function computeAcc() {
       b.ax -= a.m * inv * dx; b.ay -= a.m * inv * dy;
     }
   }
+}
+
+// Dust is massless and feels only heavy bodies, so it can take a coarser step
+// than the planets without its orbits drifting visibly. That halves its cost.
+function computeDustAcc() {
   for (let k = 0; k < dust.length; k++) {
     const p = dust[k];
     let ax = 0, ay = 0;
@@ -144,13 +149,19 @@ function step(dt) {
   if (accDirty) { computeAcc(); accDirty = false; }
   const h = dt * 0.5;
   for (const b of bodies) { b.vx += b.ax * h; b.vy += b.ay * h; b.x += b.vx * dt; b.y += b.vy * dt; }
-  for (const p of dust)   { p.vx += p.ax * h; p.vy += p.ay * h; p.x += p.vx * dt; p.y += p.vy * dt; }
   computeAcc();
   for (const b of bodies) { b.vx += b.ax * h; b.vy += b.ay * h; }
-  for (const p of dust)   { p.vx += p.ax * h; p.vy += p.ay * h; }
   inspiral(dt);
   simTime += dt;
   collide();
+}
+
+function stepDust(dt) {
+  if (!dust.length) return;
+  const h = dt * 0.5;
+  for (const p of dust) { p.vx += p.ax * h; p.vy += p.ay * h; p.x += p.vx * dt; p.y += p.vy * dt; }
+  computeDustAcc();
+  for (const p of dust) { p.vx += p.ax * h; p.vy += p.ay * h; }
 }
 
 // ── Gravitational waves ──────────────────────────────────────────────────────
@@ -484,6 +495,24 @@ function zoomAt(sx, sy, factor) {
   cam.zoom = clamp(cam.zoom * factor, 0.12, 5);
   const after = unproject(sx, sy);
   cam.x += before.x - after.x; cam.y += before.y - after.y;
+}
+
+// Camera follow: glide toward the heaviest body. Bodies within 60% of the heaviest
+// count together (binary stars, the figure eight), so the camera holds their shared
+// centre of mass instead of jumping between near-equal twins.
+function followCamera(dtReal) {
+  if (!settings.follow || !bodies.length || pan) return;
+  let max = 0;
+  for (const b of bodies) if (b.m > max) max = b.m;
+  let x = 0, y = 0, m = 0;
+  for (const b of bodies) if (b.m >= max * 0.6) { x += b.x * b.m; y += b.y * b.m; m += b.m; }
+  const k = 1 - Math.exp(-dtReal * 3.5);
+  cam.x += (x / m - cam.x) * k; cam.y += (y / m - cam.y) * k;
+}
+function setFollow(on, announce = true) {
+  if (settings.follow === on) return;
+  settings.follow = on; persist(); syncToggle('follow');
+  if (announce) toast(on ? 'Following the largest body' : 'Camera follow off');
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -1196,6 +1225,7 @@ function frame(now) {
   const time = now / 1000;
 
   cam.tilt += ((settings.tilt ? 1 : 0) - cam.tilt) * Math.min(1, dtReal * 6);
+  followCamera(dtReal);
 
   if (spray) emitSpray(dtReal);
   updateWaves(dtReal);
@@ -1203,7 +1233,14 @@ function frame(now) {
     let adv = dtReal * SIM_RATE * SPEEDS[speedIdx];
     const nSub = Math.min(64, Math.ceil(adv / MAX_SUB_DT));
     const dt = adv / nSub;
-    for (let i = 0; i < nSub; i++) step(dt);
+    let dustDt = 0;
+    const dustStride = SPEEDS[speedIdx] >= 2 ? 4 : 2;
+    for (let i = 0; i < nSub; i++) {
+      step(dt);
+      dustDt += dt;
+      // Dust steps every 2nd substep (every 4th at 2× and faster), never more than 1 time unit at once.
+      if ((i + 1) % dustStride === 0 || i === nSub - 1) { stepDust(dustDt); dustDt = 0; }
+    }
     for (const b of bodies) if (!b.asteroid && simTime - b.lastTrail >= TRAIL_EVERY) {
       b.lastTrail = simTime; b.trail.push(b.x, b.y);
       if (b.trail.length > TRAIL_LEN * 2) b.trail.splice(0, b.trail.length - TRAIL_LEN * 2);
@@ -1359,6 +1396,7 @@ for (const [id, s] of Object.entries(SCENES)) {
 const sceneButtons = [...sceneList.children];
 
 const TOGGLES = [
+  ['follow', 'Follow the largest body', 'Keep the heaviest object in the middle'],
   ['predict', 'Predicted path', 'Show where a body will go while you aim'],
   ['tilt', 'Tilted view', 'See mass bending the fabric of space'],
   ['lensing', 'Gravitational lensing', 'Heavy objects bend starlight'],
@@ -1368,11 +1406,12 @@ const TOGGLES = [
 const toggleList = $('#toggle-list');
 for (const [key, label, sub] of TOGGLES) {
   const b = document.createElement('button');
-  b.className = 'toggle'; b.setAttribute('role', 'switch'); b.setAttribute('aria-checked', String(settings[key]));
+  b.className = 'toggle'; b.dataset.key = key; b.setAttribute('role', 'switch'); b.setAttribute('aria-checked', String(settings[key]));
   b.innerHTML = `<span><div class="toggle-label">${label}</div>${sub ? `<div class="toggle-sub">${sub}</div>` : ''}</span><span class="switch"></span>`;
   b.addEventListener('click', () => { settings[key] = !settings[key]; b.setAttribute('aria-checked', String(settings[key])); if (key === 'trails' && !settings.trails) bodies.forEach(x => x.trail = []); persist(); });
   toggleList.appendChild(b);
 }
+function syncToggle(key) { toggleList.querySelector(`[data-key="${key}"]`)?.setAttribute('aria-checked', String(settings[key])); }
 
 // ═══════════════════════════════════════════════════════════════════════════
 //  Input
@@ -1403,13 +1442,13 @@ function releaseAim() {
 
 let sprayAcc = 0, rockAcc = 0;
 function emitSpray(dtReal) {
-  sprayAcc += dtReal * 240;
+  sprayAcc += dtReal * 520;
   rockAcc += dtReal * 2.6;      // a few asteroids per second, mixed in with the dust
   const w = unproject(spray.sx, spray.sy);
   const att = dominant(w.x, w.y);
   while (sprayAcc >= 1) {
     sprayAcc -= 1;
-    const jr = 10 / cam.zoom;
+    const jr = 18 / cam.zoom;
     const x = w.x + (Math.random() - 0.5) * jr, y = w.y + (Math.random() - 0.5) * jr;
     let vx = 0, vy = 0;
     if (att) { const v = circularVelocity(x, y, att, 0, 1); vx = v.vx; vy = v.vy; }
@@ -1449,6 +1488,7 @@ glCanvas.addEventListener('pointermove', e => {
   if (!pointers.has(e.pointerId)) return;
   pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
   if (pan && pan.id === e.pointerId) {
+    setFollow(false);   // panning by hand means the user wants to look elsewhere
     const a = unproject(pan.x, pan.y), b = unproject(e.clientX, e.clientY);
     cam.x += a.x - b.x; cam.y += a.y - b.y; pan.x = e.clientX; pan.y = e.clientY; return;
   }
@@ -1459,6 +1499,8 @@ glCanvas.addEventListener('pointermove', e => {
     zoomAt(pinch.mx, pinch.my, d / (pinch.d || 1));
     const w1 = unproject(mx, my);
     cam.x += w0.x - w1.x; cam.y += w0.y - w1.y;
+    pinch.moved = (pinch.moved || 0) + Math.hypot(mx - pinch.mx, my - pinch.my);
+    if (pinch.moved > 60) setFollow(false);   // a two-finger drag is a pan; a plain pinch just zooms
     pinch.d = d; pinch.mx = mx; pinch.my = my;
     return;
   }
@@ -1493,7 +1535,8 @@ window.addEventListener('keydown', e => {
   else if (k === 'r' || k === 'R') loadScene(scenario, true);
   else if (k === ']') setSpeed(speedIdx + 1);
   else if (k === '[') setSpeed(speedIdx - 1);
-  else if (k === 't' || k === 'T') { settings.tilt = !settings.tilt; persist(); toggleList.children[1].setAttribute('aria-checked', String(settings.tilt)); }
+  else if (k === 't' || k === 'T') { settings.tilt = !settings.tilt; persist(); syncToggle('tilt'); }
+  else if (k === 'f' || k === 'F') setFollow(!settings.follow);
   else if (k === 'Escape') { toggleSheet(null); aim = null; spray = null; setHint(null); }
   else if (k === '+' || k === '=') zoomAt(W / 2, H / 2, 1.2);
   else if (k === '-') zoomAt(W / 2, H / 2, 1 / 1.2);
@@ -1524,7 +1567,7 @@ setSpeed(speedIdx);
 loadScene(scenario);
 showTutorial();
 if (document.fonts) document.fonts.ready.then(() => placeLens(false));
-if (new URLSearchParams(location.search).has('debug')) window.__g = { get bodies() { return bodies; }, get simTime() { return simTime; }, get quality() { return quality; }, get dust() { return dust; }, bench() { const t = performance.now(); for (let i = 0; i < 40; i++) computeAcc(); return (performance.now() - t) / 40; } };
+if (new URLSearchParams(location.search).has('debug')) window.__g = { get bodies() { return bodies; }, get simTime() { return simTime; }, get quality() { return quality; }, get cam() { return cam; }, get settings() { return settings; }, get dust() { return dust; }, bench() { const t = performance.now(); for (let i = 0; i < 40; i++) { computeAcc(); computeDustAcc(); } return (performance.now() - t) / 40; } };
 requestAnimationFrame(t => { lastT = t; frame(t); });
 
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
